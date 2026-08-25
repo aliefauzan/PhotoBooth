@@ -1,125 +1,165 @@
-import type { FrameStyle, Shot, StripConfig } from '../engine/types'
+import type { CSSProperties } from 'react'
+import type { FrameStyle, Shot, StickerPlacement, StripConfig } from '../engine/types'
 import { STRIP, stripHeight } from '../engine/geometry'
 import { Display, PillButton } from '../components/ui'
 import { StripPreview } from '../components/StripPreview'
 
-/** How much the sample strips are shrunk out of their natural 840-unit width.
- *  StripPreview always renders at natural size, so every wrapper below is a
- *  fixed-size box of exactly `natural * SCALE` with the preview scaled inside. */
-const SAMPLE_SCALE = 0.28
+/** The samples are rendered by the same engine the editor uses, so what the
+ *  landing page promises is literally what the booth produces — frames,
+ *  torn edges, stickers and all. */
 const SHOTS_PER_STRIP = 2
 
-const WRAPPER_W = Math.round(STRIP.width * SAMPLE_SCALE)
-const WRAPPER_H = Math.round(stripHeight(SHOTS_PER_STRIP) * SAMPLE_SCALE)
 
-function sampleStrip(id: string, frameStyle: FrameStyle, caption: string): StripConfig {
-  const shots: Shot[] = Array.from({ length: SHOTS_PER_STRIP }, (_, i) => ({
+/** Grayscale so the random placeholder photography reads as booth output
+ *  instead of stock landscapes. */
+function sampleShots(id: string, frameStyle: FrameStyle, stickers: StickerPlacement[][]): Shot[] {
+  return Array.from({ length: SHOTS_PER_STRIP }, (_, i) => ({
     id: `${id}-shot-${i}`,
-    // Remote URL, not a captured data URL — fine for the SVG <image href>.
-    dataUrl: `https://picsum.photos/seed/${id}-${i + 1}/960/1200`,
+    dataUrl: `https://picsum.photos/seed/${id}-${i + 1}/960/1200?grayscale`,
     frameStyle,
-    stickers: [],
+    stickers: stickers[i] ?? [],
   }))
-  return { shots, caption }
 }
 
-interface SampleStripPlacement {
+function sticker(name: string, x: number, y: number, scale: number, rotation: number): StickerPlacement {
+  return { id: `${name}-${x}-${y}`, src: `/assets/stickers/${name}.png`, x, y, scale, rotation }
+}
+
+interface StripPlacement {
   config: StripConfig
   rotation: number
-  left: string
-  top: string
+  /** percentage of the collage box, from its left edge */
+  left: number
+  top: number
   z: number
 }
 
-/** Three fanned strips: tilted, slightly overlapping, edges bleeding past the
- *  collage window. The middle one sits highest and on top. */
-const SAMPLE_STRIPS: SampleStripPlacement[] = [
+/** Three strips dropped on a table: overlapping, each at its own angle, the
+ *  middle one landing on top. Deliberately asymmetric - the fan reads as a
+ *  handful of paper, not a three-column card row. */
+const SAMPLE_STRIPS: StripPlacement[] = [
   {
-    config: sampleStrip('booth1', 'stamp', 'the classics'),
-    rotation: -6,
-    left: 'calc(50% - 200px)',
-    top: '47%',
+    config: {
+      shots: sampleShots('booth-classics', 'stamp', [
+        [sticker('sticker-3-09', 0.78, 0.19, 0.3, 12)],
+        [],
+      ]),
+      caption: 'the classics',
+      plateAspect: '4:5',
+    },
+    rotation: -7,
+    left: 2,
+    top: 6,
     z: 10,
   },
   {
-    config: sampleStrip('booth2', 'torn', 'no notes'),
+    config: {
+      shots: sampleShots('booth-nonotes', 'torn', [
+        [],
+        [sticker('sticker-2-30', 0.22, 0.8, 0.34, -9)],
+      ]),
+      caption: 'no notes',
+      plateAspect: '4:5',
+    },
     rotation: 3,
-    left: '50%',
-    top: '43%',
+    left: 33,
+    top: 0,
     z: 20,
   },
   {
-    config: sampleStrip('booth3', 'medallion', 'highly professional'),
-    rotation: -2,
-    left: 'calc(50% + 200px)',
-    top: '48%',
-    z: 10,
+    config: {
+      shots: sampleShots('booth-serious', 'medallion', [
+        [],
+        [sticker('sticker-1-04', 0.76, 0.74, 0.28, 16)],
+      ]),
+      caption: 'highly professional',
+      plateAspect: '4:3',
+    },
+    rotation: 6,
+    left: 62,
+    top: 12,
+    z: 15,
   },
 ]
 
+/** Natural strip size handed to CSS, which picks the display scale per
+ *  breakpoint. See `.strip-fan` in index.css. Each card carries its own height
+ *  (a landscape plate makes for a much shorter strip); the box takes the
+ *  tallest so the fan is never clipped. */
+const FAN_VARS = {
+  '--strip-w': `${STRIP.width}px`,
+  '--strip-h': `${Math.max(
+    ...SAMPLE_STRIPS.map((s) => stripHeight(SHOTS_PER_STRIP, s.config.plateAspect)),
+  )}px`,
+} as CSSProperties
+
 export function LandingView({ onStart }: { onStart: () => void }) {
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-xl flex-col items-center justify-center px-6 py-16 text-center sm:py-20">
-      <img
-        src="/assets/seals/wax-seal.png"
-        alt=""
-        aria-hidden
-        draggable={false}
-        className="seal-stamp w-16 select-none"
-      />
+    <main className="relative mx-auto grid overflow-x-clip min-h-[100dvh] w-full max-w-[1400px] grid-cols-1 items-center gap-12 px-6 py-14 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] lg:gap-8 lg:px-10 lg:py-16">
+      <div className="max-w-xl lg:pr-6">
+        <div className="flex items-center gap-3">
+          <img
+            src="/assets/seals/wax-seal.png"
+            alt=""
+            aria-hidden
+            draggable={false}
+            className="seal-stamp w-11 select-none sm:w-12"
+          />
+          <span className="font-display text-xl tracking-tight text-umber sm:text-2xl">Paper Booth</span>
+        </div>
 
-      <Display className="mt-4 text-5xl sm:text-6xl">Paper Booth</Display>
+        <Display className="mt-7 text-[2.75rem] leading-[1.05] sm:text-6xl lg:text-[4.25rem]">
+          Strike a pose,
+          <br />
+          lick a stamp.
+        </Display>
 
-      <p className="mt-6 font-display text-2xl leading-snug text-ink sm:text-3xl">
-        Strike a pose, lick a stamp.
-      </p>
-      <p className="mt-3 font-display text-lg italic text-umber sm:text-xl">
-        A little paper booth for very serious poses.
-      </p>
+        <p className="mt-6 max-w-[36ch] font-body text-base leading-relaxed text-umber sm:text-lg">
+          Three shots, one paper strip, stickers on top. No account, no queue.
+        </p>
 
-      {/* Collage window: clips the fanned strips on all four sides so their
-          tilt never widens the page. */}
+        <PillButton onClick={onStart} className="mt-9 min-h-14 px-11 text-base">
+          Enter the booth
+        </PillButton>
+      </div>
+
+      {/* The collage box is sized to hold the whole fan, so no strip is ever
+          clipped by its own tilt. */}
       <div
         role="group"
         aria-label="Sample photo strips from the booth"
-        className="relative mt-12 h-[540px] w-full overflow-hidden sm:mt-14 sm:h-[600px]"
+        className="strip-fan relative mx-auto w-full max-w-[620px]"
+        style={FAN_VARS}
       >
-        {SAMPLE_STRIPS.map((strip) => (
+        {SAMPLE_STRIPS.map((strip, i) => (
           <div
             key={strip.config.shots[0]?.id}
-            className="absolute bg-paper"
+            className="strip-drop strip-fan-card absolute bg-paper shadow-[0_18px_40px_-22px_rgba(88,69,62,0.55)] transition-transform duration-300 hover:-translate-y-1.5"
             style={{
-              width: WRAPPER_W,
-              height: WRAPPER_H,
-              left: strip.left,
-              top: strip.top,
+              '--strip-h': `${stripHeight(SHOTS_PER_STRIP, strip.config.plateAspect)}px`,
+              left: `${strip.left}%`,
+              top: `${strip.top}%`,
               zIndex: strip.z,
-              transform: `translate(-50%, -50%) rotate(${strip.rotation}deg)`,
-            }}
+              rotate: `${strip.rotation}deg`,
+              animationDelay: `${i * 110}ms`,
+            } as CSSProperties}
           >
-            <div style={{ transform: `scale(${SAMPLE_SCALE})`, transformOrigin: 'top left' }}>
+            <div>
               <StripPreview config={strip.config} />
             </div>
           </div>
         ))}
       </div>
 
-      <div className="mt-12 flex flex-col items-center gap-4 sm:mt-14">
-        <PillButton onClick={onStart} className="min-h-14 px-12 text-base">
-          Enter the booth
-        </PillButton>
-        <p className="font-body text-sm tracking-wide text-ring underline decoration-track underline-offset-4">
-          No account. No queue. Just paper.
-        </p>
-      </div>
-
+      {/* One sticker still loose on the table, waiting to be stuck down. */}
       <img
-        src="/assets/ornaments/story-divider.png"
+        src="/assets/stickers/sticker-3-27.png"
         alt=""
         aria-hidden
         draggable={false}
         loading="lazy"
-        className="mt-14 w-40 select-none sm:mt-16"
+        className="strip-drop pointer-events-none absolute bottom-16 left-16 hidden w-20 -rotate-12 select-none drop-shadow-[0_12px_18px_rgba(88,69,62,0.35)] lg:block xl:left-24 xl:w-24"
+        style={{ animationDelay: '380ms' }}
       />
     </main>
   )

@@ -28,16 +28,10 @@ body {
   background-color: var(--color-paper);
   color: var(--color-ink);
   font-family: var(--font-body);
-  /* speckled paper grain, pure CSS — no texture asset needed for the base */
-  background-image:
-    radial-gradient(rgba(88, 69, 62, 0.055) 1px, transparent 1px),
-    radial-gradient(rgba(110, 45, 38, 0.04) 1px, transparent 1px);
-  background-size:
-    7px 7px,
-    11px 11px;
-  background-position:
-    0 0,
-    3px 5px;
+  /* the app's own paper stock, tiled */
+  background-image: url("/assets/paper/home-ground.png");
+  background-size: 620px auto;
+  background-repeat: repeat;
 }
 
 @keyframes booth-flash {
@@ -76,6 +70,23 @@ body {
   animation: seal-stamp 600ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
 }
 
+/* A captured plate lands in its slot. Deliberately not `seal-stamp`: that one
+   settles at rotate(-8deg), which on a full-bleed object-cover image would
+   expose the slot corners. */
+@keyframes plate-land {
+  from {
+    transform: scale(1.08);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+.plate-land {
+  animation: plate-land 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 @keyframes confetti-drift {
   from {
     transform: translateY(-12vh) rotate(0deg);
@@ -91,4 +102,166 @@ body {
 }
 .confetti-bit {
   animation: confetti-drift linear infinite;
+}
+
+/* ---- booth surround ---------------------------------------------------- */
+/* Same paper stock as every other screen. A soft umber falloff toward the
+   edges is the only difference: it pushes the lens forward without turning
+   the booth into a different app. */
+.booth-room {
+  background-color: var(--color-paper);
+  background-image:
+    radial-gradient(120% 95% at 50% 45%, transparent 45%, rgba(88, 69, 62, 0.16) 100%),
+    url("/assets/paper/home-ground.png");
+  background-size:
+    100% 100%,
+    620px auto;
+  background-repeat: no-repeat, repeat;
+}
+
+@keyframes booth-flash {
+  0% {
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.booth-flash {
+  animation: booth-flash 450ms ease-out forwards;
+}
+
+@keyframes seal-stamp {
+  0% {
+    transform: scale(1.9) rotate(-14deg);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(0.96) rotate(-8deg);
+    opacity: 1;
+  }
+  80% {
+    transform: scale(1.03) rotate(-8deg);
+  }
+  100% {
+    transform: scale(1) rotate(-8deg);
+    opacity: 1;
+  }
+}
+.seal-stamp {
+  animation: seal-stamp 600ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+
+/* A captured plate lands in its slot. Deliberately not `seal-stamp`: that one
+   settles at rotate(-8deg), which on a full-bleed object-cover image would
+   expose the slot corners. */
+@keyframes plate-land {
+  from {
+    transform: scale(1.08);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+.plate-land {
+  animation: plate-land 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes confetti-drift {
+  from {
+    transform: translateY(-12vh) rotate(0deg);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  to {
+    transform: translateY(112vh) rotate(340deg);
+    opacity: 0;
+  }
+}
+.confetti-bit {
+  animation: confetti-drift linear infinite;
+}
+
+/* ---- booth surround ---------------------------------------------------- */
+/* The booth is the one dark screen in the app, and the reason is functional:
+   a camera step should put the light on the subject, not on the page. One
+   flat near-black with a single soft falloff behind the lens. No texture,
+   no ornament. */
+.booth-room {
+  background-color: var(--color-booth);
+  background-image: radial-gradient(
+    62% 58% at 50% 42%,
+    rgba(253, 242, 222, 0.09),
+    transparent 70%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .booth-flash,
+  .seal-stamp,
+  .plate-land,
+  .confetti-bit {
+    animation: none;
+  }
+  .seal-stamp {
+    transform: rotate(-8deg);
+  }
+  .booth-flash {
+    opacity: 0;
+  }
+}
+
+/* The strips land on the table as the page opens: gives the collage one beat
+   of hierarchy before the eye goes back to the CTA. */
+@keyframes strip-drop {
+  from {
+    transform: translateY(-26px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+.strip-drop {
+  animation: strip-drop 620ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .strip-drop {
+    animation: none;
+  }
+}
+
+/* The sample fan scales with the viewport. Natural strip dimensions come in
+   as custom properties from geometry.ts, so this never hardcodes a number
+   that lives there. */
+.strip-fan {
+  --strip-scale: 0.185;
+  height: calc(var(--strip-h) * var(--strip-scale) + 5rem);
+}
+@media (min-width: 640px) {
+  .strip-fan {
+    --strip-scale: 0.225;
+  }
+}
+@media (min-width: 1024px) {
+  .strip-fan {
+    --strip-scale: 0.27;
+  }
+}
+.strip-fan-card {
+  width: calc(var(--strip-w) * var(--strip-scale));
+  height: calc(var(--strip-h) * var(--strip-scale));
+}
+.strip-fan-card > * {
+  transform: scale(var(--strip-scale));
+  transform-origin: top left;
 }

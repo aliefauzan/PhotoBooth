@@ -1,8 +1,12 @@
+import type { PlateAspect } from './geometry'
+
+export type { PlateAspect }
+
 /** Shared contracts for the Paper Booth app.
  *  Coordinates are fractions of the photo box (0..1), so previews and the
  *  export renderer can never disagree about pixel sizes. */
 
-export type FrameStyle = 'stamp' | 'torn' | 'medallion' | 'plaque'
+export type FrameStyle = 'stamp' | 'torn' | 'medallion' | 'plaque' | 'arch'
 
 export interface StickerPlacement {
   /** unique within a shot */
@@ -29,4 +33,6 @@ export interface Shot {
 export interface StripConfig {
   shots: Shot[]
   caption: string
+  /** the plate shape this session was shot at */
+  plateAspect: PlateAspect
 }

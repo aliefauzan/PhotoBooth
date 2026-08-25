@@ -3,36 +3,65 @@
  *  If you change a number here, both renderers follow; change it anywhere else
  *  and the downloaded PNG stops matching what was on screen. */
 
+/** The plate shape a session was shot at. Chosen once in the booth and carried
+ *  on the StripConfig, so the lens, the strip and the exported PNG all agree. */
+export type PlateAspect = '4:5' | '3:4' | '4:3' | '16:9'
+
+export const PLATE_ASPECTS: Record<PlateAspect, number> = {
+  '4:5': 4 / 5,
+  '3:4': 3 / 4,
+  '4:3': 4 / 3,
+  '16:9': 16 / 9,
+}
+
+export const PLATE_ASPECT_ORDER: PlateAspect[] = ['4:5', '3:4', '4:3', '16:9']
+
+export const DEFAULT_PLATE_ASPECT: PlateAspect = '4:5'
+
 export const STRIP = {
   width: 840,
   sidePadding: 56,
   topPadding: 64,
   photoGap: 44,
   photoWidth: 728,
-  photoHeight: 900,
   captionHeight: 150,
   bottomPadding: 48,
 } as const
 
-export function stripHeight(shotCount: number): number {
+/** Plate height for an aspect. The plate is always the full photo width; only
+ *  its height moves, so the strip stays 840 units wide whatever you shoot. */
+export function photoHeight(aspect: PlateAspect): number {
+  return Math.round(STRIP.photoWidth / PLATE_ASPECTS[aspect])
+}
+
+export function stripHeight(shotCount: number, aspect: PlateAspect): number {
   return (
     STRIP.topPadding +
-    shotCount * STRIP.photoHeight +
+    shotCount * photoHeight(aspect) +
     Math.max(0, shotCount - 1) * STRIP.photoGap +
     (shotCount > 0 ? STRIP.captionHeight : 0) +
     STRIP.bottomPadding
   )
 }
 
-export function photoRect(index: number) {
+export function photoRect(index: number, aspect: PlateAspect) {
+  const h = photoHeight(aspect)
   return {
     x: (STRIP.width - STRIP.photoWidth) / 2,
-    y:
-      STRIP.topPadding +
-      index * (STRIP.photoHeight + STRIP.photoGap),
+    y: STRIP.topPadding + index * (h + STRIP.photoGap),
     w: STRIP.photoWidth,
-    h: STRIP.photoHeight,
+    h,
   }
+}
+
+/** Baseline for the caption that sits under the last plate. */
+export function captionY(shotCount: number, aspect: PlateAspect): number {
+  return (
+    STRIP.topPadding +
+    shotCount * photoHeight(aspect) +
+    Math.max(0, shotCount - 1) * STRIP.photoGap +
+    STRIP.captionHeight / 2
+  )
 }
 
 /** Deterministic torn-paper edge, shared by the SVG preview and the canvas
@@ -63,6 +92,24 @@ function mulberry32(seed: number): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
+}
+
+/** Arched window outline, shared by the SVG preview and the canvas painter.
+ *  The springing line drops as the plate gets wider than it is tall, so a
+ *  landscape plate gets a shallow arch instead of a squashed dome. */
+export function archRise(w: number, h: number): number {
+  return Math.min(w / 2, h * 0.55)
+}
+
+export function archPath(x: number, y: number, w: number, h: number): string {
+  const r = archRise(w, h)
+  return [
+    `M ${x} ${y + h}`,
+    `L ${x} ${y + r}`,
+    `A ${w / 2} ${r} 0 0 1 ${x + w} ${y + r}`,
+    `L ${x + w} ${y + h}`,
+    'Z',
+  ].join(' ')
 }
 
 /** Perforation punch positions for the stamp frame: evenly spaced along the

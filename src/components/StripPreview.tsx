@@ -1,6 +1,6 @@
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import type { StripConfig } from '../engine/types'
-import { STRIP, photoRect, stripHeight } from '../engine/geometry'
+import { STRIP, captionY, photoRect, stripHeight } from '../engine/geometry'
 import { FrameShape, frameClip } from '../engine/frames'
 
 interface StripPreviewProps {
@@ -20,7 +20,8 @@ interface StripPreviewProps {
  *  if screen and download ever disagree, one of those two files drifted. */
 export function StripPreview({ config, onStickerPointerDown, selectedStickerId }: StripPreviewProps) {
   const n = Math.max(1, config.shots.length)
-  const H = stripHeight(n)
+  const aspect = config.plateAspect
+  const H = stripHeight(n, aspect)
   return (
     <div className="relative" style={{ width: STRIP.width, height: H }}>
       <svg
@@ -33,8 +34,15 @@ export function StripPreview({ config, onStickerPointerDown, selectedStickerId }
       >
         <defs>
           {config.shots.map((shot, i) => {
-            const r = photoRect(i)
+            const r = photoRect(i, aspect)
             const clip = frameClip(shot.frameStyle, r.x, r.y, r.w, r.h)
+            if (clip.kind === 'path') {
+              return (
+                <clipPath key={shot.id} id={`clip-${shot.id}`}>
+                  <path d={clip.d} />
+                </clipPath>
+              )
+            }
             return clip.kind === 'circle' ? (
               <clipPath key={shot.id} id={`clip-${shot.id}`}>
                 <circle cx={clip.cx} cy={clip.cy} r={clip.r} />
@@ -48,7 +56,7 @@ export function StripPreview({ config, onStickerPointerDown, selectedStickerId }
         </defs>
 
         {config.shots.map((shot, i) => {
-          const r = photoRect(i)
+          const r = photoRect(i, aspect)
           return (
             <g key={shot.id}>
               <FrameShape style={shot.frameStyle} x={r.x} y={r.y} w={r.w} h={r.h} seed={i + 1} />
@@ -73,12 +81,7 @@ export function StripPreview({ config, onStickerPointerDown, selectedStickerId }
         {config.caption.trim() && (
           <text
             x={STRIP.width / 2}
-            y={
-              STRIP.topPadding +
-              n * STRIP.photoHeight +
-              Math.max(0, n - 1) * STRIP.photoGap +
-              STRIP.captionHeight / 2
-            }
+            y={captionY(n, aspect)}
             textAnchor="middle"
             dominantBaseline="central"
             fontFamily="Fraunces, Georgia, serif"
@@ -95,7 +98,7 @@ export function StripPreview({ config, onStickerPointerDown, selectedStickerId }
           itself never catches the pointer (later shots would wall off earlier
           stickers); only the sticker imgs do. */}
       {config.shots.map((shot, i) => {
-        const r = photoRect(i)
+        const r = photoRect(i, aspect)
         return (
           <div key={`stickers-${shot.id}`} className="pointer-events-none absolute inset-0">
             {shot.stickers.map((s) => {

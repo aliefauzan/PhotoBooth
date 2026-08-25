@@ -6,6 +6,7 @@ import type { StickerAsset } from '../engine/catalog'
 import { FRAMES, STICKERS } from '../engine/catalog'
 import { STRIP, photoRect, stripHeight } from '../engine/geometry'
 import { StripPreview } from '../components/StripPreview'
+import { FramePreview } from '../components/FramePreview'
 import { Display, Eyebrow, PaperPanel, PillButton } from '../components/ui'
 
 interface EditorViewProps {
@@ -65,7 +66,6 @@ const newPlacementId = (): string =>
   `stk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 
 export function EditorView({ config, onChange, onDone }: EditorViewProps) {
-  const [activeShot, setActiveShot] = useState(0)
   const [tab, setTab] = useState<PanelTab>('stickers')
   const [selection, setSelection] = useState<Selection | null>(null)
   const [history, setHistory] = useState<StripConfig[]>([])
@@ -81,8 +81,8 @@ export function EditorView({ config, onChange, onDone }: EditorViewProps) {
   const stripHostRef = useRef<HTMLDivElement | null>(null)
 
   const shotCount = Math.max(1, config.shots.length)
-  const activeIndex = Math.min(activeShot, shotCount - 1)
-  const naturalHeight = stripHeight(shotCount)
+  const plateAspect = config.plateAspect
+  const naturalHeight = stripHeight(shotCount, plateAspect)
   const scale = previewScale(avail.w > 0 ? avail.w : 420, avail.h > 0 ? avail.h : 640, naturalHeight)
 
   // Fit the scaled strip to whatever box the left column really has.
@@ -120,11 +120,6 @@ export function EditorView({ config, onChange, onDone }: EditorViewProps) {
     onChange(previous)
   }
 
-  const chooseShot = (index: number) => {
-    setActiveShot(index)
-    setSelection(null)
-  }
-
   const commitShots = (shots: StripConfig['shots']) => {
     onChange({ ...config, shots })
   }
@@ -151,8 +146,10 @@ export function EditorView({ config, onChange, onDone }: EditorViewProps) {
     )
   }
 
+  /** Tap-to-add lands on the first plate; dragging is how you aim at a
+   *  particular one. */
   const addSticker = (asset: StickerAsset) => {
-    const target = config.shots[activeIndex]
+    const target = config.shots[0]
     if (!target) return
     const placement: StickerPlacement = {
       id: newPlacementId(),
@@ -165,10 +162,10 @@ export function EditorView({ config, onChange, onDone }: EditorViewProps) {
     pushHistory()
     commitShots(
       config.shots.map((shot, i) =>
-        i === activeIndex ? { ...shot, stickers: [...shot.stickers, placement] } : shot,
+        i === 0 ? { ...shot, stickers: [...shot.stickers, placement] } : shot,
       ),
     )
-    setSelection({ shotIndex: activeIndex, stickerId: placement.id })
+    setSelection({ shotIndex: 0, stickerId: placement.id })
   }
 
   const peelSelected = () => {
@@ -195,7 +192,7 @@ export function EditorView({ config, onChange, onDone }: EditorViewProps) {
       const nx = (clientX - rect.left) / k
       const ny = (clientY - rect.top) / k
       for (let i = 0; i < shotCount; i++) {
-        const r = photoRect(i)
+        const r = photoRect(i, plateAspect)
         if (
           ny >= r.y - 32 &&
           ny <= r.y + r.h + 32 &&
@@ -207,7 +204,7 @@ export function EditorView({ config, onChange, onDone }: EditorViewProps) {
       }
       return null
     },
-    [scale, shotCount],
+    [scale, shotCount, plateAspect],
   )
 
   /** Land a palette sticker on whichever frame the pointer was released over. */
@@ -217,7 +214,7 @@ export function EditorView({ config, onChange, onDone }: EditorViewProps) {
     if (index === null || !host) return
     const rect = host.getBoundingClientRect()
     const k = scale || 1
-    const r = photoRect(index)
+    const r = photoRect(index, plateAspect)
     const placement: StickerPlacement = {
       id: newPlacementId(),
       src: asset.src,
@@ -232,7 +229,6 @@ export function EditorView({ config, onChange, onDone }: EditorViewProps) {
         i === index ? { ...shot, stickers: [...shot.stickers, placement] } : shot,
       ),
     )
-    setActiveShot(index)
     setSelection({ shotIndex: index, stickerId: placement.id })
   }
 
@@ -309,13 +305,14 @@ export function EditorView({ config, onChange, onDone }: EditorViewProps) {
     }
   })
 
+  /** The frame is a property of the strip, not of one plate: picking one
+   *  re-frames every photo at once. */
+  const stripFrame = config.shots[0]?.frameStyle ?? 'stamp'
+
   const setFrameStyle = (style: FrameStyle) => {
-    const target = config.shots[activeIndex]
-    if (!target || target.frameStyle === style) return
+    if (config.shots.every((shot) => shot.frameStyle === style)) return
     pushHistory()
-    commitShots(
-      config.shots.map((shot, i) => (i === activeIndex ? { ...shot, frameStyle: style } : shot)),
-    )
+    commitShots(config.shots.map((shot) => ({ ...shot, frameStyle: style })))
   }
 
   const handleStickerPointerDown = (
@@ -332,7 +329,7 @@ export function EditorView({ config, onChange, onDone }: EditorViewProps) {
     const k = scale || 1
     const pointerX = (e.clientX - rect.left) / k
     const pointerY = (e.clientY - rect.top) / k
-    const r = photoRect(shotIndex)
+    const r = photoRect(shotIndex, plateAspect)
     // A finger dragging a sticker should not scroll the page underneath.
     document.body.style.touchAction = 'none'
     setSelection({ shotIndex, stickerId })
@@ -366,7 +363,7 @@ export function EditorView({ config, onChange, onDone }: EditorViewProps) {
       // a drag may cross frames — the sticker hops into whichever photo the
       // pointer is over (over a gap it stays in the frame it came from)
       const targetIndex = hitTestShot(e.clientX, e.clientY) ?? drag.shotIndex
-      const r = photoRect(targetIndex)
+      const r = photoRect(targetIndex, plateAspect)
       const x = clampFraction((pointerX - drag.offsetX - r.x) / r.w)
       const y = clampFraction((pointerY - drag.offsetY - r.y) / r.h)
       if (x === sticker.x && y === sticker.y && targetIndex === drag.shotIndex) return
@@ -419,7 +416,7 @@ export function EditorView({ config, onChange, onDone }: EditorViewProps) {
       window.removeEventListener('pointerup', end)
       window.removeEventListener('pointercancel', end)
     }
-  }, [drag, config, onChange, scale, pushHistory, hitTestShot])
+  }, [drag, config, onChange, scale, pushHistory, hitTestShot, plateAspect])
 
   const selectedLabel =
     STICKERS.find((asset) => asset.src === selectedSticker?.src)?.label ?? 'Sticker'
@@ -469,10 +466,10 @@ export function EditorView({ config, onChange, onDone }: EditorViewProps) {
                     aria-hidden="true"
                     className="pointer-events-none absolute border-2 border-dashed border-gilt"
                     style={{
-                      left: photoRect(hoverShot).x * scale,
-                      top: photoRect(hoverShot).y * scale,
-                      width: photoRect(hoverShot).w * scale,
-                      height: photoRect(hoverShot).h * scale,
+                      left: photoRect(hoverShot, plateAspect).x * scale,
+                      top: photoRect(hoverShot, plateAspect).y * scale,
+                      width: photoRect(hoverShot, plateAspect).w * scale,
+                      height: photoRect(hoverShot, plateAspect).h * scale,
                     }}
                   />
                 )}
@@ -484,27 +481,8 @@ export function EditorView({ config, onChange, onDone }: EditorViewProps) {
           </section>
 
           <PaperPanel className="w-full flex-1 p-5 sm:p-6 lg:min-h-0 lg:overflow-y-auto">
-            <Eyebrow>Shot</Eyebrow>
-            <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Active shot">
-              {config.shots.map((shot, i) => (
-                <button
-                  key={shot.id}
-                  type="button"
-                  onClick={() => chooseShot(i)}
-                  aria-pressed={i === activeIndex}
-                  className={`min-h-11 min-w-11 rounded-full border px-3 font-body text-sm font-bold transition-colors ${
-                    i === activeIndex
-                      ? 'border-seal bg-seal text-paper'
-                      : 'border-ring text-umber hover:border-umber hover:text-ink'
-                  }`}
-                >
-                  {i + 1}
-                </button>
-              ))}
-            </div>
-
             <div
-              className="mt-5 flex rounded-full border border-ring p-1"
+              className="flex rounded-full border border-ring p-1"
               role="tablist"
               aria-label="Decoration tools"
             >
@@ -605,35 +583,49 @@ export function EditorView({ config, onChange, onDone }: EditorViewProps) {
                 ) : (
                   <p className="mt-4 font-body text-xs italic text-ring">
                     Drag a sticker onto any frame, or tap to stamp the current shot. Drag a
-                    placed sticker to move it — across frames too; select it to tilt, resize
+                    placed sticker to move it, across frames too. Select it to tilt, resize
                     or peel (⌫).
                   </p>
                 )}
               </div>
             ) : (
               <div className="mt-5">
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
                   {FRAMES.map((frame) => {
-                    const isActive = config.shots[activeIndex]?.frameStyle === frame.id
+                    const isActive = stripFrame === frame.id
                     return (
                       <button
                         key={frame.id}
                         type="button"
                         onClick={() => setFrameStyle(frame.id)}
                         aria-pressed={isActive}
-                        className={`min-h-11 rounded-sm border px-3 py-2 font-body text-sm font-semibold transition-colors ${
+                        title={frame.label}
+                        className={`flex flex-col items-center gap-1.5 rounded-sm border p-1.5 transition-colors ${
                           isActive
-                            ? 'border-seal bg-seal text-paper'
-                            : 'border-ring bg-paper text-umber hover:border-umber hover:text-ink'
+                            ? 'border-seal bg-seal/10'
+                            : 'border-ring bg-paper hover:border-umber'
                         }`}
                       >
-                        {frame.label}
+                        <span className="block h-14 w-full">
+                          <FramePreview
+                            style={frame.id}
+                            plateAspect={plateAspect}
+                            dataUrl={config.shots[0]?.dataUrl}
+                          />
+                        </span>
+                        <span
+                          className={`font-body text-[11px] font-semibold leading-tight ${
+                            isActive ? 'text-seal' : 'text-umber'
+                          }`}
+                        >
+                          {frame.label}
+                        </span>
                       </button>
                     )
                   })}
                 </div>
                 <p className="mt-3 font-body text-xs italic text-ring">
-                  One frame per photo — mix and match down the strip.
+                  One frame for the whole strip.
                 </p>
               </div>
             )}

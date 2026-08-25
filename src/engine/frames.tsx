@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { FrameStyle } from './types'
-import { PALETTE, perforationPoints, tornEdge } from './geometry'
+import { PALETTE, archPath, perforationPoints, tornEdge } from './geometry'
 
 /** How far each frame's backing extends beyond the photo rect, in strip units.
  *  Mirrored by the canvas painter in compose.ts. */
@@ -107,6 +107,26 @@ export function FrameShape({ style, x, y, w, h, seed }: FrameShapeProps): ReactN
         </g>
       )
     }
+    case 'arch': {
+      const m = 28
+      return (
+        <g>
+          <path
+            d={archPath(x - m, y - m, w + m * 2, h + m * 2)}
+            fill={PALETTE.parchment}
+            stroke={PALETTE.seal}
+            strokeWidth={5}
+          />
+          <path
+            d={archPath(x - 10, y - 10, w + 20, h + 20)}
+            fill="none"
+            stroke={PALETTE.gilt}
+            strokeWidth={2}
+            opacity={0.9}
+          />
+        </g>
+      )
+    }
   }
 }
 
@@ -114,6 +134,9 @@ export function FrameShape({ style, x, y, w, h, seed }: FrameShapeProps): ReactN
 export function frameClip(style: FrameStyle, x: number, y: number, w: number, h: number) {
   if (style === 'medallion') {
     return { kind: 'circle' as const, cx: x + w / 2, cy: y + h / 2, r: Math.min(w, h) / 2 }
+  }
+  if (style === 'arch') {
+    return { kind: 'path' as const, d: archPath(x, y, w, h) }
   }
   if (style === 'stamp') {
     const inset = 8

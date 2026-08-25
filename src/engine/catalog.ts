@@ -55,4 +55,5 @@ export const FRAMES: FrameMeta[] = [
   { id: 'torn', label: 'Torn paper' },
   { id: 'medallion', label: 'Medallion' },
   { id: 'plaque', label: 'Plaque' },
+  { id: 'arch', label: 'Temple arch' },
 ]

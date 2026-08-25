@@ -1,5 +1,6 @@
 import type { Shot, StripConfig } from './types'
-import { PALETTE, STRIP, perforationPoints, photoRect, stripHeight, tornEdge } from './geometry'
+import type { PlateAspect } from './geometry'
+import { PALETTE, STRIP, archPath, captionY, perforationPoints, photoRect, stripHeight, tornEdge } from './geometry'
 
 /** Canvas twin of StripPreview. Same geometry module feeds both — if the
  *  downloaded PNG stops matching the screen, the divergence is here or in
@@ -30,8 +31,8 @@ function drawCover(
   ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh)
 }
 
-function drawFrameBacking(ctx: CanvasRenderingContext2D, shot: Shot, index: number) {
-  const r = photoRect(index)
+function drawFrameBacking(ctx: CanvasRenderingContext2D, shot: Shot, index: number, aspect: PlateAspect) {
+  const r = photoRect(index, aspect)
   ctx.save()
   switch (shot.frameStyle) {
     case 'stamp': {
@@ -110,14 +111,33 @@ function drawFrameBacking(ctx: CanvasRenderingContext2D, shot: Shot, index: numb
       }
       break
     }
+    case 'arch': {
+      const m = 28
+      const outer = new Path2D(archPath(r.x - m, r.y - m, r.w + m * 2, r.h + m * 2))
+      ctx.fillStyle = PALETTE.parchment
+      ctx.fill(outer)
+      ctx.strokeStyle = PALETTE.seal
+      ctx.lineWidth = 5
+      ctx.stroke(outer)
+      ctx.strokeStyle = PALETTE.gilt
+      ctx.lineWidth = 2
+      ctx.globalAlpha = 0.9
+      ctx.stroke(new Path2D(archPath(r.x - 10, r.y - 10, r.w + 20, r.h + 20)))
+      ctx.globalAlpha = 1
+      break
+    }
   }
   void FRAME_MARGIN
   ctx.restore()
 }
 
-function clipPhoto(ctx: CanvasRenderingContext2D, shot: Shot, index: number) {
-  const r = photoRect(index)
+function clipPhoto(ctx: CanvasRenderingContext2D, shot: Shot, index: number, aspect: PlateAspect) {
+  const r = photoRect(index, aspect)
   ctx.save()
+  if (shot.frameStyle === 'arch') {
+    ctx.clip(new Path2D(archPath(r.x, r.y, r.w, r.h)))
+    return
+  }
   ctx.beginPath()
   if (shot.frameStyle === 'medallion') {
     ctx.arc(r.x + r.w / 2, r.y + r.h / 2, Math.min(r.w, r.h) / 2, 0, Math.PI * 2)
@@ -130,13 +150,13 @@ function clipPhoto(ctx: CanvasRenderingContext2D, shot: Shot, index: number) {
   ctx.clip()
 }
 
-async function drawShot(ctx: CanvasRenderingContext2D, shot: Shot, index: number) {
-  drawFrameBacking(ctx, shot, index)
+async function drawShot(ctx: CanvasRenderingContext2D, shot: Shot, index: number, aspect: PlateAspect) {
+  drawFrameBacking(ctx, shot, index, aspect)
 
   if (shot.dataUrl) {
     const img = await loadImage(shot.dataUrl)
-    clipPhoto(ctx, shot, index)
-    const r = photoRect(index)
+    clipPhoto(ctx, shot, index, aspect)
+    const r = photoRect(index, aspect)
     drawCover(ctx, img, r.x, r.y, r.w, r.h)
     ctx.restore() // clipPhoto's save
 
@@ -173,9 +193,10 @@ function roundRectPath(
 
 export async function renderStrip(config: StripConfig): Promise<HTMLCanvasElement> {
   const n = config.shots.length
+  const aspect = config.plateAspect
   const canvas = document.createElement('canvas')
   canvas.width = STRIP.width
-  canvas.height = stripHeight(n)
+  canvas.height = stripHeight(n, aspect)
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('no 2d context')
 
@@ -193,7 +214,7 @@ export async function renderStrip(config: StripConfig): Promise<HTMLCanvasElemen
   }
 
   for (let i = 0; i < n; i++) {
-    await drawShot(ctx, config.shots[i], i)
+    await drawShot(ctx, config.shots[i], i, aspect)
   }
 
   if (config.caption.trim()) {
@@ -201,11 +222,7 @@ export async function renderStrip(config: StripConfig): Promise<HTMLCanvasElemen
     ctx.font = `italic ${Math.round(STRIP.photoWidth * 0.07)}px Fraunces, Georgia, serif`
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    const lastY =
-      STRIP.topPadding +
-      n * STRIP.photoHeight +
-      Math.max(0, n - 1) * STRIP.photoGap +
-      STRIP.captionHeight / 2
+    const lastY = captionY(n, aspect)
     ctx.fillText(config.caption.trim(), canvas.width / 2, lastY, STRIP.width - 96)
   }
 

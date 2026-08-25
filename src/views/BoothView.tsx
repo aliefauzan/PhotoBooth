@@ -1,26 +1,38 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FrameStyle } from '../engine/types'
-import { frameClip } from '../engine/frames'
+import { FrameShape, frameClip } from '../engine/frames'
+import {
+  DEFAULT_PLATE_ASPECT,
+  PLATE_ASPECT_ORDER,
+  STRIP,
+  photoHeight,
+  photoRect,
+  stripHeight,
+  type PlateAspect,
+} from '../engine/geometry'
 import { Display, Eyebrow, PaperPanel, PillButton } from '../components/ui'
 import { useCamera } from '../hooks/useCamera'
 
-type LensAspect = '4:3' | '16:9'
+/** Capture resolution for a plate shape. The camera is asked for exactly the
+ *  plate's ratio, so nothing is cropped on the way into the strip and the lens
+ *  below is a true preview of the result. */
+const CAPTURE_SCALE = 1.5
 
-const ASPECTS: Record<LensAspect, { css: string; capW: number; capH: number; W: number; H: number }> = {
-  '4:3': { css: 'aspect-[4/3]', capW: 960, capH: 720, W: 1200, H: 900 },
-  '16:9': { css: 'aspect-[16/9]', capW: 960, capH: 540, W: 1600, H: 900 },
+function captureSize(aspect: PlateAspect) {
+  return {
+    capW: Math.round(STRIP.photoWidth * CAPTURE_SCALE),
+    capH: Math.round(photoHeight(aspect) * CAPTURE_SCALE),
+  }
 }
-
-const LENS_MARGIN = 44
 
 export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
   shotCount: number
   frameStyles: FrameStyle[]
-  onCaptured: (dataUrls: string[]) => void
+  onCaptured: (dataUrls: string[], plateAspect: PlateAspect) => void
   onCancel: () => void
 }) {
   const { videoRef, status, start, stop, capture } = useCamera()
-  const [aspect, setAspect] = useState<LensAspect>('4:3')
+  const [aspect, setAspect] = useState<PlateAspect>(DEFAULT_PLATE_ASPECT)
   const [countdown, setCountdown] = useState<number | null>(null)
   const [taken, setTaken] = useState(0)
   const [running, setRunning] = useState(false)
@@ -34,13 +46,12 @@ export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
 
   const live = status === 'live'
   const total = Math.max(1, shotCount)
-  const dims = ASPECTS[aspect]
+  const plate = photoRect(0, aspect)
+  const cellH = stripHeight(1, aspect) - STRIP.captionHeight
 
   const previewIndex = Math.min(selected ?? activeIndex, total - 1)
   const previewStyle = frameStyles[previewIndex] ?? 'stamp'
-  const innerW = dims.W - LENS_MARGIN * 2
-  const innerH = dims.H - LENS_MARGIN * 2
-  const clip = frameClip(previewStyle, LENS_MARGIN, LENS_MARGIN, innerW, innerH)
+  const clip = frameClip(previewStyle, plate.x, plate.y, plate.w, plate.h)
 
   useEffect(() => {
     void start()
@@ -57,7 +68,7 @@ export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
 
   /** one countdown, then one capture aimed at plate `index` */
   const captureInto = useCallback(
-    (index: number, aspectValue: LensAspect, onDone: (url: string | null) => void) => {
+    (index: number, aspectValue: PlateAspect, onDone: (url: string | null) => void) => {
       setActiveIndex(index)
       setCountdown(3)
       schedule(() => {
@@ -66,7 +77,7 @@ export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
           setCountdown(1)
           schedule(() => {
             setCountdown(null)
-            const d = ASPECTS[aspectValue]
+            const d = captureSize(aspectValue)
             onDone(capture(d.capW, d.capH))
             setFlashNonce((n) => n + 1)
           }, 1000)
@@ -141,7 +152,7 @@ export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
   const finish = () => {
     if (shots.length < total) return
     stop()
-    onCaptured(shots)
+    onCaptured(shots, aspect)
   }
 
   const exit = () => {
@@ -149,10 +160,17 @@ export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
     onCancel()
   }
 
-  /** the plate rack, vertical beside the lens on lg, a filmstrip row on mobile */
+  /** the plate rack, vertical beside the lens on lg, a filmstrip row on mobile.
+   *  Slots carry the session's plate shape, so the rack reshapes with it. */
+  const slotStyle = { aspectRatio: `${plate.w} / ${plate.h}` }
+
   const rackSlots = (vertical: boolean) => (
     <div
-      className={vertical ? 'flex flex-col gap-3' : 'flex max-w-full gap-3 overflow-x-auto px-1 py-1'}
+      className={
+        vertical
+          ? 'flex flex-col items-center gap-3 lg:h-[58vh] lg:max-h-[62vh] xl:h-[62vh] 2xl:h-[64vh]'
+          : 'flex max-w-full gap-3 overflow-x-auto px-1 py-1'
+      }
       role="group"
       aria-label="Plates taken so far"
     >
@@ -164,7 +182,7 @@ export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
             key={url}
             src={url}
             alt={`Plate ${i + 1} of ${total}`}
-            className={`h-full w-full select-none object-cover ${i % 2 === 0 ? '-rotate-1' : 'rotate-1'} seal-stamp`}
+            className="plate-land h-full w-full select-none object-cover"
             draggable={false}
           />
         ) : (
@@ -175,12 +193,20 @@ export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
             {i + 1}
           </span>
         )
-        const slotCls = `relative ${dims.css} w-36 sm:w-44 overflow-hidden rounded-sm border-2`
+        // a slight alternating tilt, so the rack reads as loose plates on a table
+        // rather than a list of UI boxes
+        const sizeCls = vertical
+          ? 'h-full min-h-0 w-auto flex-1'
+          : 'w-28 shrink-0 sm:w-32'
+        const slotCls = `relative ${sizeCls} overflow-hidden rounded-sm border-2 ${
+          i % 2 === 0 ? '-rotate-1' : 'rotate-1'
+        }`
         if (!review || !url) {
           return (
             <div
               key={i}
-              className={`${slotCls} ${url ? 'border-umber/40 bg-paper' : 'border-dashed border-ring/70 bg-parchment/60'}`}
+              style={slotStyle}
+              className={`${slotCls} ${url ? 'border-umber/25 bg-paper shadow-[0_18px_40px_-22px_rgba(88,69,62,0.55)]' : 'border-dashed border-ring/60 bg-parchment/50'}`}
             >
               {inner}
             </div>
@@ -191,12 +217,13 @@ export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
             key={i}
             type="button"
             onClick={() => setSelected(isSelected ? null : i)}
+            style={slotStyle}
             aria-pressed={isSelected}
             aria-label={isSelected ? `Plate ${i + 1} picked for retake` : `Pick plate ${i + 1} to retake`}
             className={`${slotCls} cursor-pointer bg-paper transition-transform ${
               isSelected
-                ? 'border-gilt ring-2 ring-gilt ring-offset-1 ring-offset-paper'
-                : 'border-umber/40 hover:scale-[1.04]'
+                ? 'border-expedition ring-2 ring-expedition ring-offset-2 ring-offset-paper'
+                : 'border-umber/25 hover:scale-[1.04]'
             }`}
           >
             {inner}
@@ -212,8 +239,23 @@ export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
   )
 
   return (
-    <div className="flex min-h-dvh flex-col">
-      <header className="mx-auto flex w-full max-w-5xl items-start justify-between px-4 pt-5">
+    <div className="booth-room relative flex min-h-dvh flex-col overflow-hidden">
+      {/* Same lockup and the same loose sticker the landing page sets out, so
+          walking into the booth feels like staying on the same table. */}
+      <div className="pointer-events-none absolute bottom-6 left-6 hidden select-none items-center gap-2.5 lg:flex">
+        <img src="/assets/seals/wax-seal.png" alt="" aria-hidden draggable={false} className="w-7" />
+        <span className="font-display text-base tracking-tight text-umber">Paper Booth</span>
+      </div>
+      <img
+        src="/assets/stickers/sticker-3-27.png"
+        alt=""
+        aria-hidden
+        draggable={false}
+        loading="lazy"
+        className="pointer-events-none absolute bottom-8 right-8 hidden w-16 rotate-12 select-none drop-shadow-[0_12px_18px_rgba(88,69,62,0.35)] lg:block 2xl:w-20"
+      />
+
+      <header className="relative z-10 mx-auto flex w-full max-w-5xl items-start justify-between px-4 pt-5 xl:max-w-7xl">
         <button
           type="button"
           onClick={exit}
@@ -224,14 +266,14 @@ export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
         </button>
 
         <div className="flex flex-col items-center gap-2">
-          <span className="rounded-sm bg-parchment px-4 py-1.5">
+          <span className="rounded-sm border border-umber/25 bg-parchment px-4 py-1.5">
             <Eyebrow>Booth Session</Eyebrow>
           </span>
           <div className="flex items-center gap-2" role="img" aria-label={`${taken} of ${total} poses taken`}>
             {Array.from({ length: total }, (_, i) => (
               <span
                 key={i}
-                className={`h-2.5 w-2.5 rounded-full ${i < taken ? 'bg-expedition' : 'border border-track'}`}
+                className={`h-2.5 w-2.5 rounded-full ${i < taken ? 'bg-seal' : 'border border-track'}`}
               />
             ))}
           </div>
@@ -240,62 +282,65 @@ export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
         <span aria-hidden="true" className="h-11 w-11" />
       </header>
 
-      <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col items-center justify-center gap-5 px-4 py-5">
+      <main className="relative z-10 mx-auto flex w-full max-w-5xl flex-1 flex-col items-center justify-center gap-5 px-4 py-5 xl:max-w-7xl">
         <div className="flex w-full items-center justify-center gap-6">
           {/* balances the rack column so the lens stays dead-centre */}
-          <div aria-hidden="true" className="hidden w-56 shrink-0 lg:block" />
+          <div aria-hidden="true" className="hidden w-56 shrink-0 lg:block 2xl:w-64" />
 
           {/* camera column: window + Photo-Booth toolbar bar + status */}
           <div className="flex w-full max-w-2xl flex-col items-center lg:max-w-none">
-            <div className="w-full overflow-hidden rounded-sm border-2 border-ink/50 bg-ink lg:w-auto">
-              <div className={`relative w-full bg-ink ${dims.css} lg:h-[58vh] lg:max-h-[62vh] lg:w-auto`}>
-                {/* lens: frame art with the live video sitting INSIDE it,
-                    clipped to the frame window — same layering as the editor */}
+            <div className="w-full overflow-hidden rounded-sm border border-umber/25 bg-parchment shadow-[0_18px_40px_-22px_rgba(88,69,62,0.55)] lg:w-auto">
+              <div
+                className="relative w-full lg:h-[58vh] lg:max-h-[62vh] lg:w-auto xl:h-[62vh] 2xl:h-[64vh]"
+                style={{ aspectRatio: `${STRIP.width} / ${cellH}` }}
+              >
+                {/* One strip cell, rendered with the same geometry and frame
+                    art the editor uses, with the live camera standing in for
+                    the photo. What you see here is the plate you get. */}
                 <svg
                   className="absolute inset-0 h-full w-full"
-                  viewBox={`0 0 ${dims.W} ${dims.H}`}
-                  preserveAspectRatio="none"
+                  viewBox={`0 0 ${STRIP.width} ${cellH}`}
                   aria-hidden="true"
                 >
+                  <rect x={0} y={0} width={STRIP.width} height={cellH} fill="#F4EADD" />
                   <defs>
                     <clipPath id="lens-window">
-                      {clip.kind === 'circle' ? (
+                      {clip.kind === 'path' ? (
+                        <path d={clip.d} />
+                      ) : clip.kind === 'circle' ? (
                         <circle cx={clip.cx} cy={clip.cy} r={clip.r} />
                       ) : (
                         <rect x={clip.x} y={clip.y} width={clip.w} height={clip.h} />
                       )}
                     </clipPath>
-                    <mask id="lens-mat">
-                      <rect x={0} y={0} width={dims.W} height={dims.H} fill="white" />
-                      {clip.kind === 'circle' ? (
-                        <circle cx={clip.cx} cy={clip.cy} r={clip.r} fill="black" />
-                      ) : (
-                        <rect x={clip.x} y={clip.y} width={clip.w} height={clip.h} fill="black" />
-                      )}
-                    </mask>
                   </defs>
-                  {/* clean mat: one flat ring around the window, hairline edge */}
-                  <rect x={0} y={0} width={dims.W} height={dims.H} fill="#F4EADD" mask="url(#lens-mat)" />
-                  {clip.kind === 'circle' ? (
-                    <circle cx={clip.cx} cy={clip.cy} r={clip.r} fill="none" stroke="#58453E" strokeOpacity={0.35} strokeWidth={3} />
-                  ) : (
-                    <rect x={clip.x} y={clip.y} width={clip.w} height={clip.h} fill="none" stroke="#58453E" strokeOpacity={0.35} strokeWidth={3} />
-                  )}
-                  <foreignObject x={LENS_MARGIN} y={LENS_MARGIN} width={innerW} height={innerH} clipPath="url(#lens-window)">
-                    <video
-                      ref={videoRef}
-                      autoPlay
-                      muted
-                      playsInline
-                      aria-hidden="true"
-                      className={`h-full w-full object-cover -scale-x-100 transition-opacity duration-700 ${live ? 'opacity-100' : 'opacity-0'}`}
-                    />
-                  </foreignObject>
+                  <FrameShape
+                    style={previewStyle}
+                    x={plate.x}
+                    y={plate.y}
+                    w={plate.w}
+                    h={plate.h}
+                    seed={previewIndex + 1}
+                  />
+                  <g clipPath="url(#lens-window)">
+                    <foreignObject x={plate.x} y={plate.y} width={plate.w} height={plate.h}>
+                      <div className="h-full w-full overflow-hidden bg-track/45">
+                        <video
+                          ref={videoRef}
+                          autoPlay
+                          muted
+                          playsInline
+                          aria-hidden="true"
+                          className={`h-full w-full object-cover -scale-x-100 transition-opacity duration-700 ${live ? 'opacity-100' : 'opacity-0'}`}
+                        />
+                      </div>
+                    </foreignObject>
+                  </g>
                 </svg>
 
                 {status === 'starting' && (
                   <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center px-6">
-                    <Eyebrow className="text-paper">Warming the lamps…</Eyebrow>
+                    <Eyebrow className="text-umber">Warming the lamps…</Eyebrow>
                   </div>
                 )}
 
@@ -340,62 +385,70 @@ export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
                 )}
               </div>
 
-              {/* Photo-Booth toolbar: aspect picker · shutter · Done */}
-              <div className="flex items-center justify-between gap-3 border-t border-umber/40 bg-parchment px-4 py-2.5">
-                <div
-                  className="flex rounded-full border border-ring bg-paper p-0.5"
-                  role="group"
-                  aria-label="Capture aspect"
-                >
-                  {(['4:3', '16:9'] as const).map((a) => (
-                    <button
-                      key={a}
-                      type="button"
-                      onClick={() => setAspect(a)}
-                      disabled={running || review}
-                      aria-pressed={aspect === a}
-                      className={`min-h-9 rounded-full px-3 font-body text-xs font-semibold transition-colors disabled:opacity-50 ${
-                        aspect === a ? 'bg-seal text-paper' : 'text-umber hover:text-ink'
-                      }`}
-                    >
-                      {a}
-                    </button>
-                  ))}
+              {/* Photo-Booth toolbar. The plate is portrait, so the aspect
+                  picker gets its own row rather than crowding the shutter. */}
+              <div className="border-t border-umber/40 bg-parchment px-3 py-2.5">
+                <div className="flex justify-center pb-2.5">
+                  <div
+                    className="flex rounded-full border border-ring bg-paper p-0.5"
+                    role="group"
+                    aria-label="Capture aspect"
+                  >
+                    {PLATE_ASPECT_ORDER.map((a) => (
+                      <button
+                        key={a}
+                        type="button"
+                        onClick={() => setAspect(a)}
+                        disabled={running || review}
+                        aria-pressed={aspect === a}
+                        className={`min-h-8 rounded-full px-2.5 font-body text-xs font-semibold transition-colors disabled:opacity-50 ${
+                          aspect === a ? 'bg-seal text-paper' : 'text-umber hover:text-ink'
+                        }`}
+                      >
+                        {a}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={selected !== null && review ? retakeSelected : runSession}
-                  disabled={!live || running}
-                  aria-label={
-                    running
-                      ? 'Taking your pictures'
-                      : review && selected !== null
-                        ? `Retake plate ${selected + 1}`
-                        : 'Take the picture'
-                  }
-                  className={`flex h-12 w-12 items-center justify-center rounded-full border-[3px] p-0.5 transition-transform enabled:hover:scale-105 enabled:active:scale-95 disabled:opacity-60 ${
-                    review && selected !== null ? 'border-expedition' : 'border-seal'
-                  }`}
-                >
-                  <span
-                    className={`h-full w-full rounded-full ${
-                      running ? 'bg-track' : review && selected !== null ? 'bg-expedition' : 'bg-seal group-enabled:hover:bg-chestnut'
-                    }`}
-                  />
-                </button>
+                {/* equal-width flanks keep the shutter on the plate's centre */}
+                <div className="flex items-center justify-between gap-3">
+                  <span aria-hidden="true" className="w-[76px] shrink-0" />
 
-                <div className="flex min-w-[92px] justify-end">
-                  {review && (
-                    <PillButton onClick={finish} disabled={shots.length < total} className="min-h-9 px-5 text-sm">
-                      Done
-                    </PillButton>
-                  )}
+                  <button
+                    type="button"
+                    onClick={selected !== null && review ? retakeSelected : runSession}
+                    disabled={!live || running}
+                    aria-label={
+                      running
+                        ? 'Taking your pictures'
+                        : review && selected !== null
+                          ? `Retake plate ${selected + 1}`
+                          : 'Take the picture'
+                    }
+                    className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-[3px] p-0.5 transition-transform enabled:hover:scale-105 enabled:active:scale-95 disabled:opacity-60 ${
+                      review && selected !== null ? 'border-expedition' : 'border-seal'
+                    }`}
+                  >
+                    <span
+                      className={`h-full w-full rounded-full ${
+                        running ? 'bg-track' : review && selected !== null ? 'bg-expedition' : 'bg-seal'
+                      }`}
+                    />
+                  </button>
+
+                  <div className="flex w-[76px] shrink-0 justify-end">
+                    {review && (
+                      <PillButton onClick={finish} disabled={shots.length < total} className="min-h-9 px-4 text-sm">
+                        Done
+                      </PillButton>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
 
-            <p className="mt-3 font-body text-xs uppercase tracking-[0.18em] text-umber">
+            <p className="mt-3 font-body text-xs uppercase tracking-[0.18em] text-ring">
               {running
                 ? 'Hold that pose…'
                 : review
@@ -405,7 +458,7 @@ export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
           </div>
 
           {/* the rack beside the lens on lg */}
-          <div className="hidden w-56 shrink-0 flex-col items-center gap-1 lg:flex">
+          <div className="hidden w-56 shrink-0 flex-col items-center gap-1 lg:flex 2xl:w-64">
             {rackSlots(true)}
           </div>
         </div>

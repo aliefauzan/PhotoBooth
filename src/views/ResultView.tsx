@@ -61,7 +61,7 @@ export function ResultView({ config, onRetake }: { config: StripConfig; onRetake
   )
 
   const confetti = useMemo(() => buildConfetti(14, 1971), [])
-  const naturalHeight = stripHeight(Math.max(1, config.shots.length))
+  const naturalHeight = stripHeight(Math.max(1, config.shots.length), config.plateAspect)
 
   useEffect(() => {
     const fit = () => {
