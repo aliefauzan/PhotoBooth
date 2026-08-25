@@ -1,0 +1,133 @@
+import type { PointerEvent as ReactPointerEvent } from 'react'
+import type { StripConfig } from '../engine/types'
+import { STRIP, photoRect, stripHeight } from '../engine/geometry'
+import { FrameShape, frameClip } from '../engine/frames'
+
+interface StripPreviewProps {
+  config: StripConfig
+  /** Renders at natural size (840 × H strip units); the parent scales it with CSS.
+   *  Stickers are HTML <img>s laid over the SVG so their natural aspect drives
+   *  their height — exactly like the canvas painter does. */
+  onStickerPointerDown?: (
+    e: ReactPointerEvent<HTMLImageElement>,
+    shotIndex: number,
+    stickerId: string,
+  ) => void
+  selectedStickerId?: string | null
+}
+
+/** The DOM rendering of a photo strip. Shares geometry.ts with compose.ts;
+ *  if screen and download ever disagree, one of those two files drifted. */
+export function StripPreview({ config, onStickerPointerDown, selectedStickerId }: StripPreviewProps) {
+  const n = Math.max(1, config.shots.length)
+  const H = stripHeight(n)
+  return (
+    <div className="relative" style={{ width: STRIP.width, height: H }}>
+      <svg
+        width={STRIP.width}
+        height={H}
+        viewBox={`0 0 ${STRIP.width} ${H}`}
+        className="absolute inset-0"
+        role="img"
+        aria-label="Photo strip preview"
+      >
+        <defs>
+          {config.shots.map((shot, i) => {
+            const r = photoRect(i)
+            const clip = frameClip(shot.frameStyle, r.x, r.y, r.w, r.h)
+            return clip.kind === 'circle' ? (
+              <clipPath key={shot.id} id={`clip-${shot.id}`}>
+                <circle cx={clip.cx} cy={clip.cy} r={clip.r} />
+              </clipPath>
+            ) : (
+              <clipPath key={shot.id} id={`clip-${shot.id}`}>
+                <rect x={clip.x} y={clip.y} width={clip.w} height={clip.h} />
+              </clipPath>
+            )
+          })}
+        </defs>
+
+        {config.shots.map((shot, i) => {
+          const r = photoRect(i)
+          return (
+            <g key={shot.id}>
+              <FrameShape style={shot.frameStyle} x={r.x} y={r.y} w={r.w} h={r.h} seed={i + 1} />
+              <g clipPath={`url(#clip-${shot.id})`}>
+                {shot.dataUrl ? (
+                  <image
+                    href={shot.dataUrl}
+                    x={r.x}
+                    y={r.y}
+                    width={r.w}
+                    height={r.h}
+                    preserveAspectRatio="xMidYMid slice"
+                  />
+                ) : (
+                  <rect x={r.x} y={r.y} width={r.w} height={r.h} fill="#EFE6D3" />
+                )}
+              </g>
+            </g>
+          )
+        })}
+
+        {config.caption.trim() && (
+          <text
+            x={STRIP.width / 2}
+            y={
+              STRIP.topPadding +
+              n * STRIP.photoHeight +
+              Math.max(0, n - 1) * STRIP.photoGap +
+              STRIP.captionHeight / 2
+            }
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontFamily="Fraunces, Georgia, serif"
+            fontStyle="italic"
+            fontSize={Math.round(STRIP.photoWidth * 0.07)}
+            fill="#58453E"
+          >
+            {config.caption.trim()}
+          </text>
+        )}
+      </svg>
+
+      {/* sticker layer — plain DOM so each keeps its natural aspect. The layer
+          itself never catches the pointer (later shots would wall off earlier
+          stickers); only the sticker imgs do. */}
+      {config.shots.map((shot, i) => {
+        const r = photoRect(i)
+        return (
+          <div key={`stickers-${shot.id}`} className="pointer-events-none absolute inset-0">
+            {shot.stickers.map((s) => {
+              const w = s.scale * r.w
+              return (
+                <img
+                  key={s.id}
+                  src={s.src}
+                  alt=""
+                  draggable={false}
+                  width={w}
+                  className="pointer-events-auto absolute select-none"
+                  style={{
+                    // x/y are fractions of the owning photo box (types.ts), so
+                    // anchor on the photo rect's origin — same math as compose
+                    left: r.x + s.x * r.w,
+                    top: r.y + s.y * r.h,
+                    transformOrigin: 'center',
+                    transform: `translate(-50%, -50%) rotate(${s.rotation}deg)`,
+                    cursor: onStickerPointerDown ? 'grab' : undefined,
+                    boxShadow:
+                      selectedStickerId === s.id ? '0 0 0 3px rgba(224,179,65,0.9)' : undefined,
+                  }}
+                  onPointerDown={
+                    onStickerPointerDown ? (e) => onStickerPointerDown(e, i, s.id) : undefined
+                  }
+                />
+              )
+            })}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
