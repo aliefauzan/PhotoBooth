@@ -244,8 +244,10 @@ body {
    as custom properties from geometry.ts, so this never hardcodes a number
    that lives there. */
 .strip-fan {
-  --strip-scale: 0.185;
-  height: calc(var(--strip-h) * var(--strip-scale) + 5rem);
+  /* small screens: the fan has to clear the right edge, and the third strip
+     sits at 62% of the box — anything larger clips it */
+  --strip-scale: 0.155;
+  height: calc(var(--strip-h) * var(--strip-scale) + 4rem);
 }
 @media (min-width: 640px) {
   .strip-fan {

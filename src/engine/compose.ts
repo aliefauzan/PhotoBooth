@@ -1,6 +1,6 @@
 import type { Shot, StripConfig } from './types'
-import type { PlateAspect } from './geometry'
-import { PALETTE, STRIP, archPath, captionY, perforationPoints, photoRect, stripHeight, tornEdge } from './geometry'
+import type { StripGrid } from './geometry'
+import { EMPTY_SLOT_ALPHA, PALETTE, PAPERS, STRIP, archPath, captionY, perforationPoints, photoRect, stripHeight, tornEdge } from './geometry'
 
 /** Canvas twin of StripPreview. Same geometry module feeds both — if the
  *  downloaded PNG stops matching the screen, the divergence is here or in
@@ -31,8 +31,8 @@ function drawCover(
   ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh)
 }
 
-function drawFrameBacking(ctx: CanvasRenderingContext2D, shot: Shot, index: number, aspect: PlateAspect) {
-  const r = photoRect(index, aspect)
+function drawFrameBacking(ctx: CanvasRenderingContext2D, shot: Shot, index: number, grid: StripGrid) {
+  const r = photoRect(index, grid)
   ctx.save()
   switch (shot.frameStyle) {
     case 'stamp': {
@@ -131,8 +131,8 @@ function drawFrameBacking(ctx: CanvasRenderingContext2D, shot: Shot, index: numb
   ctx.restore()
 }
 
-function clipPhoto(ctx: CanvasRenderingContext2D, shot: Shot, index: number, aspect: PlateAspect) {
-  const r = photoRect(index, aspect)
+function clipPhoto(ctx: CanvasRenderingContext2D, shot: Shot, index: number, grid: StripGrid) {
+  const r = photoRect(index, grid)
   ctx.save()
   if (shot.frameStyle === 'arch') {
     ctx.clip(new Path2D(archPath(r.x, r.y, r.w, r.h)))
@@ -150,13 +150,29 @@ function clipPhoto(ctx: CanvasRenderingContext2D, shot: Shot, index: number, asp
   ctx.clip()
 }
 
-async function drawShot(ctx: CanvasRenderingContext2D, shot: Shot, index: number, aspect: PlateAspect) {
-  drawFrameBacking(ctx, shot, index, aspect)
+async function drawShot(
+  ctx: CanvasRenderingContext2D,
+  shot: Shot,
+  index: number,
+  grid: StripGrid,
+  emptyWash: string,
+) {
+  drawFrameBacking(ctx, shot, index, grid)
+
+  if (!shot.dataUrl) {
+    // twin of StripPreview's empty-slot rect
+    const r = photoRect(index, grid)
+    ctx.save()
+    ctx.globalAlpha = EMPTY_SLOT_ALPHA
+    ctx.fillStyle = emptyWash
+    ctx.fillRect(r.x, r.y, r.w, r.h)
+    ctx.restore()
+  }
 
   if (shot.dataUrl) {
     const img = await loadImage(shot.dataUrl)
-    clipPhoto(ctx, shot, index, aspect)
-    const r = photoRect(index, aspect)
+    clipPhoto(ctx, shot, index, grid)
+    const r = photoRect(index, grid)
     drawCover(ctx, img, r.x, r.y, r.w, r.h)
     ctx.restore() // clipPhoto's save
 
@@ -193,17 +209,18 @@ function roundRectPath(
 
 export async function renderStrip(config: StripConfig): Promise<HTMLCanvasElement> {
   const n = config.shots.length
-  const aspect = config.plateAspect
+  const grid: StripGrid = { slots: n, columns: config.columns, aspect: config.plateAspect }
   const canvas = document.createElement('canvas')
   canvas.width = STRIP.width
-  canvas.height = stripHeight(n, aspect)
+  canvas.height = stripHeight(grid)
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('no 2d context')
 
-  // speckled paper ground
-  ctx.fillStyle = PALETTE.paper
+  // speckled paper ground — the stock the layout printed on
+  const stock = PAPERS[config.paper]
+  ctx.fillStyle = stock.bg
   ctx.fillRect(0, 0, canvas.width, canvas.height)
-  ctx.fillStyle = 'rgba(88,69,62,0.05)'
+  ctx.fillStyle = stock.speck
   let seedState = 42
   const rand = () => {
     seedState = (seedState * 16807) % 2147483647
@@ -214,15 +231,15 @@ export async function renderStrip(config: StripConfig): Promise<HTMLCanvasElemen
   }
 
   for (let i = 0; i < n; i++) {
-    await drawShot(ctx, config.shots[i], i, aspect)
+    await drawShot(ctx, config.shots[i], i, grid, stock.caption)
   }
 
   if (config.caption.trim()) {
-    ctx.fillStyle = PALETTE.umber
+    ctx.fillStyle = stock.caption
     ctx.font = `italic ${Math.round(STRIP.photoWidth * 0.07)}px Fraunces, Georgia, serif`
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    const lastY = captionY(n, aspect)
+    const lastY = captionY(grid)
     ctx.fillText(config.caption.trim(), canvas.width / 2, lastY, STRIP.width - 96)
   }
 

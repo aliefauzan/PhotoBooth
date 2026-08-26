@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import type { ReactNode } from 'react'
 import type { FrameStyle } from './types'
 import { PALETTE, archPath, perforationPoints, tornEdge } from './geometry'
@@ -19,6 +20,10 @@ interface FrameShapeProps {
 /** One SVG <g> painting a frame's backing around (never over) the photo.
  *  The photo itself is drawn by the caller as a clipped <image>. */
 export function FrameShape({ style, x, y, w, h, seed }: FrameShapeProps): ReactNode {
+  // The stamp's perforation mask needs a document-unique id: the same seed
+  // shows up in every preview on the page (strip, layout cards, frame picker),
+  // and duplicate ids all resolve to whichever mask rendered first.
+  const uid = useId()
   switch (style) {
     case 'stamp': {
       const m = 26 // white mat width
@@ -29,7 +34,7 @@ export function FrameShape({ style, x, y, w, h, seed }: FrameShapeProps): ReactN
       const holes = perforationPoints(fx, fy, fw, fh, 36)
       return (
         <g>
-          <mask id={`perf-${seed}`}>
+          <mask id={`perf-${uid}-${seed}`}>
             <rect x={fx} y={fy} width={fw} height={fh} fill="white" />
             {holes.map(([cx, cy], i) => (
               <circle key={i} cx={cx} cy={cy} r={8} fill="black" />
@@ -41,7 +46,7 @@ export function FrameShape({ style, x, y, w, h, seed }: FrameShapeProps): ReactN
             width={fw}
             height={fh}
             fill="#FFFDF4"
-            mask={`url(#perf-${seed})`}
+            mask={`url(#perf-${uid}-${seed})`}
           />
         </g>
       )

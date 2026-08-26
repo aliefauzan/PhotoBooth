@@ -55,31 +55,49 @@ export function useCamera() {
 
   useEffect(() => stop, [stop])
 
-  /** grab the current frame, cover-cropped and mirrored, as a PNG data URL.
-   *  Defaults to the strip's 4:5 plate; pass w/h for other crops (4:3, 16:9). */
-  const capture = useCallback((w = 960, h = 1200): string | null => {
-    const video = videoRef.current
-    if (!video || !video.videoWidth) return null
-    const canvas = document.createElement('canvas')
-    canvas.width = w
-    canvas.height = h
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return null
-    // cover-crop the video into the target canvas
-    const vw = video.videoWidth
-    const vh = video.videoHeight
-    const targetAspect = w / h
-    let sw = vw
-    let sh = vw / targetAspect
-    if (sh > vh) {
-      sh = vh
-      sw = vh * targetAspect
-    }
-    ctx.translate(canvas.width, 0)
-    ctx.scale(-1, 1) // mirror, selfie-style
-    ctx.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, canvas.width, canvas.height)
-    return canvas.toDataURL('image/png')
-  }, [])
+  /** Grab the current frame as a PNG data URL, at w x h.
+   *
+   *  The painting itself is the caller's: the booth hands in the same painter
+   *  its lens is running (engine/effects.ts), so the plate that is kept is the
+   *  frame that was on screen — effect and all — and not a second, plainer
+   *  rendering of it. Without a painter, the frame is cover-cropped and
+   *  mirrored and nothing else. */
+  const capture = useCallback(
+    (
+      w = 960,
+      h = 1200,
+      paint?: (ctx: CanvasRenderingContext2D, video: HTMLVideoElement, w: number, h: number) => boolean,
+    ): string | null => {
+      const video = videoRef.current
+      if (!video || !video.videoWidth) return null
+      const canvas = document.createElement('canvas')
+      canvas.width = w
+      canvas.height = h
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return null
+
+      if (paint) {
+        if (!paint(ctx, video, w, h)) return null
+        return canvas.toDataURL('image/png')
+      }
+
+      // cover-crop the video into the target canvas
+      const vw = video.videoWidth
+      const vh = video.videoHeight
+      const targetAspect = w / h
+      let sw = vw
+      let sh = vw / targetAspect
+      if (sh > vh) {
+        sh = vh
+        sw = vh * targetAspect
+      }
+      ctx.translate(canvas.width, 0)
+      ctx.scale(-1, 1) // mirror, selfie-style
+      ctx.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, canvas.width, canvas.height)
+      return canvas.toDataURL('image/png')
+    },
+    [],
+  )
 
   return { videoRef, status, start, stop, capture }
 }

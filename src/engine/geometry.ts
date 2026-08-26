@@ -28,40 +28,85 @@ export const STRIP = {
   bottomPadding: 48,
 } as const
 
-/** Plate height for an aspect. The plate is always the full photo width; only
- *  its height moves, so the strip stays 840 units wide whatever you shoot. */
-export function photoHeight(aspect: PlateAspect): number {
-  return Math.round(STRIP.photoWidth / PLATE_ASPECTS[aspect])
+/** The arrangement of one strip: how many plates, in how many columns, at what
+ *  plate shape. A one-column grid is the classic photobooth ribbon; two or three
+ *  columns turn the same plates into a contact sheet. Every geometry call takes
+ *  the whole grid, so a renderer can never read half of it and lay the strip out
+ *  at the wrong width. */
+export interface StripGrid {
+  slots: number
+  columns: number
+  aspect: PlateAspect
 }
 
-export function stripHeight(shotCount: number, aspect: PlateAspect): number {
+export function gridRows(grid: StripGrid): number {
+  return Math.max(1, Math.ceil(Math.max(1, grid.slots) / Math.max(1, grid.columns)))
+}
+
+/** Plate width for a column count. One column is the full photo width; more
+ *  columns split what is left after the gaps between them. */
+export function cellWidth(columns: number): number {
+  const n = Math.max(1, columns)
+  if (n === 1) return STRIP.photoWidth
+  const usable = STRIP.width - STRIP.sidePadding * 2 - STRIP.photoGap * (n - 1)
+  return Math.round(usable / n)
+}
+
+/** Plate height for an aspect. The plate is always the full cell width; only
+ *  its height moves, so the strip stays 840 units wide whatever you shoot. */
+export function photoHeight(aspect: PlateAspect, columns: number): number {
+  return Math.round(cellWidth(columns) / PLATE_ASPECTS[aspect])
+}
+
+export function stripHeight(grid: StripGrid): number {
+  const rows = gridRows(grid)
   return (
     STRIP.topPadding +
-    shotCount * photoHeight(aspect) +
-    Math.max(0, shotCount - 1) * STRIP.photoGap +
-    (shotCount > 0 ? STRIP.captionHeight : 0) +
+    rows * photoHeight(grid.aspect, grid.columns) +
+    (rows - 1) * STRIP.photoGap +
+    (grid.slots > 0 ? STRIP.captionHeight : 0) +
     STRIP.bottomPadding
   )
 }
 
-export function photoRect(index: number, aspect: PlateAspect) {
-  const h = photoHeight(aspect)
+export function photoRect(index: number, grid: StripGrid) {
+  const columns = Math.max(1, grid.columns)
+  const w = cellWidth(columns)
+  const h = photoHeight(grid.aspect, columns)
+  const col = index % columns
+  const row = Math.floor(index / columns)
+  // the whole block of columns is centred, so a half-filled last row still
+  // hangs off the same left margin as the rows above it
+  const blockWidth = columns * w + (columns - 1) * STRIP.photoGap
   return {
-    x: (STRIP.width - STRIP.photoWidth) / 2,
-    y: STRIP.topPadding + index * (h + STRIP.photoGap),
-    w: STRIP.photoWidth,
+    x: (STRIP.width - blockWidth) / 2 + col * (w + STRIP.photoGap),
+    y: STRIP.topPadding + row * (h + STRIP.photoGap),
+    w,
     h,
   }
 }
 
-/** Baseline for the caption that sits under the last plate. */
-export function captionY(shotCount: number, aspect: PlateAspect): number {
+/** Baseline for the caption that sits under the last row of plates. */
+export function captionY(grid: StripGrid): number {
+  const rows = gridRows(grid)
   return (
     STRIP.topPadding +
-    shotCount * photoHeight(aspect) +
-    Math.max(0, shotCount - 1) * STRIP.photoGap +
+    rows * photoHeight(grid.aspect, grid.columns) +
+    (rows - 1) * STRIP.photoGap +
     STRIP.captionHeight / 2
   )
+}
+
+/** Strip units per printed inch. The strip is authored 840 units wide and
+ *  prints as a 2-inch photobooth strip, so one inch is 420 units. Layout cards
+ *  quote the physical size from here rather than hardcoding "6 x 2". */
+export const UNITS_PER_INCH = 420
+
+/** Printed size of a strip, e.g. "2 x 7.5 in", rounded to the nearest half inch. */
+export function stripSizeLabel(grid: StripGrid): string {
+  const w = STRIP.width / UNITS_PER_INCH
+  const h = Math.round((stripHeight(grid) / UNITS_PER_INCH) * 2) / 2
+  return `${w} \u00d7 ${h} in`
 }
 
 /** Deterministic torn-paper edge, shared by the SVG preview and the canvas
@@ -144,3 +189,52 @@ export const PALETTE = {
   expedition: '#B44934',
   gilt: '#E0B341',
 } as const
+
+/** The paper a strip is printed on. Chosen with the layout, carried on the
+ *  StripConfig, and read by BOTH renderers — StripPreview paints `bg` as the
+ *  strip's ground and compose.ts fills the same colour before the speckle, so
+ *  a dark strip on screen downloads as a dark strip. */
+export type PaperTone = 'ivory' | 'parchment' | 'seal' | 'ink'
+
+export interface PaperStock {
+  label: string
+  /** strip ground */
+  bg: string
+  /** speckle scattered over the ground by the canvas painter */
+  speck: string
+  /** caption ink that stays legible on that ground */
+  caption: string
+}
+
+export const PAPERS: Record<PaperTone, PaperStock> = {
+  ivory: {
+    label: 'Ivory',
+    bg: PALETTE.paper,
+    speck: 'rgba(88,69,62,0.05)',
+    caption: PALETTE.umber,
+  },
+  parchment: {
+    label: 'Parchment',
+    bg: PALETTE.parchment,
+    speck: 'rgba(88,69,62,0.06)',
+    caption: PALETTE.umber,
+  },
+  seal: {
+    label: 'Sealing wax',
+    bg: PALETTE.seal,
+    speck: 'rgba(253,242,222,0.07)',
+    caption: PALETTE.paper,
+  },
+  ink: {
+    label: 'Ink',
+    bg: PALETTE.ink,
+    speck: 'rgba(253,242,222,0.06)',
+    caption: PALETTE.paper,
+  },
+}
+
+export const DEFAULT_PAPER: PaperTone = 'ivory'
+
+/** Wash painted over a slot that has no plate in it. Shared so the preview and
+ *  the export leave the same kind of gap. */
+export const EMPTY_SLOT_ALPHA = 0.12

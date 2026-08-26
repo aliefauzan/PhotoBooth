@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FrameStyle } from '../engine/types'
 import { FrameShape, frameClip } from '../engine/frames'
+import { ROLL_CHOICES, ROLL_DEFAULT } from '../engine/layout'
+import { DEFAULT_EFFECT, drawEffect, effectById, type EffectId } from '../engine/effects'
+import { EffectsPanel } from '../components/EffectsPanel'
 import {
   DEFAULT_PLATE_ASPECT,
   PLATE_ASPECT_ORDER,
@@ -18,21 +21,33 @@ import { useCamera } from '../hooks/useCamera'
  *  below is a true preview of the result. */
 const CAPTURE_SCALE = 1.5
 
+/** The booth shoots before any layout exists, so the lens wears one neutral
+ *  frame. The strip's real frame is chosen in the editor, per layout. */
+const LENS_FRAME: FrameStyle = 'stamp'
+
+/** Working width of the lens canvas. The lens is a live rendering of the very
+ *  painter the shutter uses, so it costs real work every frame — 480 is wide
+ *  enough to read a distortion honestly and small enough to stay at 60fps. */
+const LENS_WIDTH = 480
+
 function captureSize(aspect: PlateAspect) {
   return {
     capW: Math.round(STRIP.photoWidth * CAPTURE_SCALE),
-    capH: Math.round(photoHeight(aspect) * CAPTURE_SCALE),
+    capH: Math.round(photoHeight(aspect, 1) * CAPTURE_SCALE),
   }
 }
 
-export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
-  shotCount: number
-  frameStyles: FrameStyle[]
+export function BoothView({ onCaptured, onCancel }: {
+  /** the whole roll, in the order it was shot, plus the plate shape it was shot at */
   onCaptured: (dataUrls: string[], plateAspect: PlateAspect) => void
   onCancel: () => void
 }) {
   const { videoRef, status, start, stop, capture } = useCamera()
   const [aspect, setAspect] = useState<PlateAspect>(DEFAULT_PLATE_ASPECT)
+  /** how many plates this session shoots — the walker's call, 4 to 8 */
+  const [total, setTotal] = useState(ROLL_DEFAULT)
+  const [effectId, setEffectId] = useState<EffectId>(DEFAULT_EFFECT)
+  const [effectsOpen, setEffectsOpen] = useState(false)
   const [countdown, setCountdown] = useState<number | null>(null)
   const [taken, setTaken] = useState(0)
   const [running, setRunning] = useState(false)
@@ -43,19 +58,40 @@ export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
   const [selected, setSelected] = useState<number | null>(null)
   const timersRef = useRef<number[]>([])
   const runningRef = useRef(false)
+  const lensRef = useRef<HTMLCanvasElement | null>(null)
+  /** the loop reads the effect through a ref so picking one never restarts it */
+  const effectRef = useRef(effectById(DEFAULT_EFFECT))
 
   const live = status === 'live'
-  const total = Math.max(1, shotCount)
-  const plate = photoRect(0, aspect)
-  const cellH = stripHeight(1, aspect) - STRIP.captionHeight
+  // the lens is always one full-width plate, whatever grid the strip ends up in
+  const lensGrid = { slots: 1, columns: 1, aspect }
+  const plate = photoRect(0, lensGrid)
+  const cellH = stripHeight(lensGrid) - STRIP.captionHeight
 
   const previewIndex = Math.min(selected ?? activeIndex, total - 1)
-  const previewStyle = frameStyles[previewIndex] ?? 'stamp'
-  const clip = frameClip(previewStyle, plate.x, plate.y, plate.w, plate.h)
+  const clip = frameClip(LENS_FRAME, plate.x, plate.y, plate.w, plate.h)
 
   useEffect(() => {
     void start()
   }, [start])
+
+  useEffect(() => {
+    effectRef.current = effectById(effectId)
+  }, [effectId])
+
+  // The lens is not a <video> with a filter on it: it is the booth's painter,
+  // running live. Whatever it shows, the shutter keeps — see engine/effects.ts.
+  useEffect(() => {
+    let frame = window.requestAnimationFrame(function tick() {
+      frame = window.requestAnimationFrame(tick)
+      const canvas = lensRef.current
+      const video = videoRef.current
+      const ctx = canvas?.getContext('2d')
+      if (!canvas || !video || !ctx) return
+      drawEffect(ctx, video, canvas.width, canvas.height, effectRef.current)
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [videoRef])
 
   useEffect(() => () => {
     timersRef.current.forEach((id) => window.clearTimeout(id))
@@ -78,7 +114,11 @@ export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
           schedule(() => {
             setCountdown(null)
             const d = captureSize(aspectValue)
-            onDone(capture(d.capW, d.capH))
+            onDone(
+              capture(d.capW, d.capH, (ctx, video, w, h) =>
+                drawEffect(ctx, video, w, h, effectRef.current),
+              ),
+            )
             setFlashNonce((n) => n + 1)
           }, 1000)
         }, 1000)
@@ -282,6 +322,16 @@ export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
         <span aria-hidden="true" className="h-11 w-11" />
       </header>
 
+      {effectsOpen && (
+        <EffectsPanel
+          videoRef={videoRef}
+          selected={effectId}
+          plateAspect={plate.w / plate.h}
+          onSelect={setEffectId}
+          onClose={() => setEffectsOpen(false)}
+        />
+      )}
+
       <main className="relative z-10 mx-auto flex w-full max-w-5xl flex-1 flex-col items-center justify-center gap-5 px-4 py-5 xl:max-w-7xl">
         <div className="flex w-full items-center justify-center gap-6">
           {/* balances the rack column so the lens stays dead-centre */}
@@ -289,9 +339,11 @@ export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
 
           {/* camera column: window + Photo-Booth toolbar bar + status */}
           <div className="flex w-full max-w-2xl flex-col items-center lg:max-w-none">
-            <div className="w-full overflow-hidden rounded-sm border border-umber/25 bg-parchment shadow-[0_18px_40px_-22px_rgba(88,69,62,0.55)] lg:w-auto">
+            {/* The lens is sized by height everywhere, so the plate rack stays
+                on screen under it on a phone instead of below the fold. */}
+            <div className="overflow-hidden rounded-sm border border-umber/25 bg-parchment shadow-[0_18px_40px_-22px_rgba(88,69,62,0.55)]">
               <div
-                className="relative w-full lg:h-[58vh] lg:max-h-[62vh] lg:w-auto xl:h-[62vh] 2xl:h-[64vh]"
+                className="relative mx-auto h-[42vh] w-auto max-w-[92vw] sm:h-[48vh] lg:h-[58vh] lg:max-h-[62vh] xl:h-[62vh] 2xl:h-[64vh]"
                 style={{ aspectRatio: `${STRIP.width} / ${cellH}` }}
               >
                 {/* One strip cell, rendered with the same geometry and frame
@@ -315,7 +367,7 @@ export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
                     </clipPath>
                   </defs>
                   <FrameShape
-                    style={previewStyle}
+                    style={LENS_FRAME}
                     x={plate.x}
                     y={plate.y}
                     w={plate.w}
@@ -324,14 +376,25 @@ export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
                   />
                   <g clipPath="url(#lens-window)">
                     <foreignObject x={plate.x} y={plate.y} width={plate.w} height={plate.h}>
-                      <div className="h-full w-full overflow-hidden bg-track/45">
+                      <div className="relative h-full w-full overflow-hidden bg-track/45">
+                        {/* the picture the walker sees, painted by the booth */}
+                        <canvas
+                          ref={lensRef}
+                          width={LENS_WIDTH}
+                          height={Math.round((LENS_WIDTH * plate.h) / plate.w)}
+                          aria-hidden="true"
+                          className={`h-full w-full object-cover transition-opacity duration-700 ${live ? 'opacity-100' : 'opacity-0'}`}
+                        />
+                        {/* the camera itself never shows: it is only the source
+                            the painter reads, and it has to stay in the document
+                            for the browser to keep decoding frames */}
                         <video
                           ref={videoRef}
                           autoPlay
                           muted
                           playsInline
                           aria-hidden="true"
-                          className={`h-full w-full object-cover -scale-x-100 transition-opacity duration-700 ${live ? 'opacity-100' : 'opacity-0'}`}
+                          className="pointer-events-none absolute left-0 top-0 h-px w-px opacity-0"
                         />
                       </div>
                     </foreignObject>
@@ -388,26 +451,76 @@ export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
               {/* Photo-Booth toolbar. The plate is portrait, so the aspect
                   picker gets its own row rather than crowding the shutter. */}
               <div className="border-t border-umber/40 bg-parchment px-3 py-2.5">
-                <div className="flex justify-center pb-2.5">
-                  <div
-                    className="flex rounded-full border border-ring bg-paper p-0.5"
-                    role="group"
-                    aria-label="Capture aspect"
-                  >
-                    {PLATE_ASPECT_ORDER.map((a) => (
-                      <button
-                        key={a}
-                        type="button"
-                        onClick={() => setAspect(a)}
-                        disabled={running || review}
-                        aria-pressed={aspect === a}
-                        className={`min-h-8 rounded-full px-2.5 font-body text-xs font-semibold transition-colors disabled:opacity-50 ${
-                          aspect === a ? 'bg-seal text-paper' : 'text-umber hover:text-ink'
-                        }`}
-                      >
-                        {a}
-                      </button>
-                    ))}
+                {/* One settings row: how many plates, and what shape they are.
+                    Wraps to two lines on a narrow phone rather than shrinking
+                    the targets. */}
+                <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="font-body text-[10px] font-bold uppercase tracking-[0.16em] text-ring">
+                      Poses
+                    </span>
+                    <div
+                      className="flex rounded-full border border-ring bg-paper p-0.5"
+                      role="group"
+                      aria-label="Poses in this roll"
+                    >
+                      {ROLL_CHOICES.map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setTotal(n)}
+                          disabled={running || review}
+                          aria-pressed={total === n}
+                          aria-label={`Shoot ${n} poses`}
+                          className={`min-h-8 min-w-8 rounded-full px-2 font-body text-xs font-semibold transition-colors disabled:opacity-50 ${
+                            total === n ? 'bg-seal text-paper' : 'text-umber hover:text-ink'
+                          }`}
+                        >
+                          {n}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="font-body text-[10px] font-bold uppercase tracking-[0.16em] text-ring">
+                      Effect
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setEffectsOpen(true)}
+                      disabled={running || review}
+                      aria-haspopup="dialog"
+                      className="min-h-8 rounded-full border border-ring bg-paper px-3 font-body text-xs font-semibold text-umber transition-colors hover:border-umber hover:text-ink disabled:opacity-50"
+                    >
+                      {effectById(effectId).label}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="font-body text-[10px] font-bold uppercase tracking-[0.16em] text-ring">
+                      Shape
+                    </span>
+                    <div
+                      className="flex rounded-full border border-ring bg-paper p-0.5"
+                      role="group"
+                      aria-label="Capture aspect"
+                    >
+                      {PLATE_ASPECT_ORDER.map((a) => (
+                        <button
+                          key={a}
+                          type="button"
+                          onClick={() => setAspect(a)}
+                          disabled={running || review}
+                          aria-pressed={aspect === a}
+                          className={`min-h-8 rounded-full px-2.5 font-body text-xs font-semibold transition-colors disabled:opacity-50 ${
+                            aspect === a ? 'bg-seal text-paper' : 'text-umber hover:text-ink'
+                          }`}
+                        >
+                          {a}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
@@ -453,7 +566,7 @@ export function BoothView({ shotCount, frameStyles, onCaptured, onCancel }: {
                 ? 'Hold that pose…'
                 : review
                   ? 'Tap a plate to retake it, or seal the strip'
-                  : `${total - taken} poses ahead`}
+                  : `${total} poses — pick your layout after`}
             </p>
           </div>
 

@@ -1,6 +1,8 @@
+import { useId } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import type { StripConfig } from '../engine/types'
-import { STRIP, captionY, photoRect, stripHeight } from '../engine/geometry'
+import { EMPTY_SLOT_ALPHA, PAPERS, STRIP, captionY, photoRect, stripHeight } from '../engine/geometry'
+import type { StripGrid } from '../engine/geometry'
 import { FrameShape, frameClip } from '../engine/frames'
 
 interface StripPreviewProps {
@@ -20,8 +22,15 @@ interface StripPreviewProps {
  *  if screen and download ever disagree, one of those two files drifted. */
 export function StripPreview({ config, onStickerPointerDown, selectedStickerId }: StripPreviewProps) {
   const n = Math.max(1, config.shots.length)
-  const aspect = config.plateAspect
-  const H = stripHeight(n, aspect)
+  const grid: StripGrid = { slots: n, columns: config.columns, aspect: config.plateAspect }
+  const H = stripHeight(grid)
+  const stock = PAPERS[config.paper]
+  // Slot ids survive a layout swap, so several previews on one page (the strip
+  // plus every layout card) would otherwise mint the same clipPath id and all
+  // resolve to whichever landed in the DOM first — a medallion card cropping
+  // itself square. One instance prefix keeps each preview's clips its own.
+  const uid = useId()
+  const clipId = (shotId: string) => `clip-${uid}-${shotId}`
   return (
     <div className="relative" style={{ width: STRIP.width, height: H }}>
       <svg
@@ -34,33 +43,38 @@ export function StripPreview({ config, onStickerPointerDown, selectedStickerId }
       >
         <defs>
           {config.shots.map((shot, i) => {
-            const r = photoRect(i, aspect)
+            const r = photoRect(i, grid)
             const clip = frameClip(shot.frameStyle, r.x, r.y, r.w, r.h)
             if (clip.kind === 'path') {
               return (
-                <clipPath key={shot.id} id={`clip-${shot.id}`}>
+                <clipPath key={shot.id} id={clipId(shot.id)}>
                   <path d={clip.d} />
                 </clipPath>
               )
             }
             return clip.kind === 'circle' ? (
-              <clipPath key={shot.id} id={`clip-${shot.id}`}>
+              <clipPath key={shot.id} id={clipId(shot.id)}>
                 <circle cx={clip.cx} cy={clip.cy} r={clip.r} />
               </clipPath>
             ) : (
-              <clipPath key={shot.id} id={`clip-${shot.id}`}>
+              <clipPath key={shot.id} id={clipId(shot.id)}>
                 <rect x={clip.x} y={clip.y} width={clip.w} height={clip.h} />
               </clipPath>
             )
           })}
         </defs>
 
+        {/* the strip's own ground, so the paper the layout picked travels with
+            the SVG instead of leaking in from whatever div sits behind it —
+            compose.ts fills the same colour before its speckle */}
+        <rect x={0} y={0} width={STRIP.width} height={H} fill={stock.bg} />
+
         {config.shots.map((shot, i) => {
-          const r = photoRect(i, aspect)
+          const r = photoRect(i, grid)
           return (
             <g key={shot.id}>
               <FrameShape style={shot.frameStyle} x={r.x} y={r.y} w={r.w} h={r.h} seed={i + 1} />
-              <g clipPath={`url(#clip-${shot.id})`}>
+              <g clipPath={`url(#${clipId(shot.id)})`}>
                 {shot.dataUrl ? (
                   <image
                     href={shot.dataUrl}
@@ -71,7 +85,17 @@ export function StripPreview({ config, onStickerPointerDown, selectedStickerId }
                     preserveAspectRatio="xMidYMid slice"
                   />
                 ) : (
-                  <rect x={r.x} y={r.y} width={r.w} height={r.h} fill="#EFE6D3" />
+                  /* an empty slot: a wash of the caption ink, so the gap reads
+                     as deliberate on ivory and on ink alike. compose.ts paints
+                     the same wash at the same alpha. */
+                  <rect
+                    x={r.x}
+                    y={r.y}
+                    width={r.w}
+                    height={r.h}
+                    fill={stock.caption}
+                    opacity={EMPTY_SLOT_ALPHA}
+                  />
                 )}
               </g>
             </g>
@@ -81,13 +105,13 @@ export function StripPreview({ config, onStickerPointerDown, selectedStickerId }
         {config.caption.trim() && (
           <text
             x={STRIP.width / 2}
-            y={captionY(n, aspect)}
+            y={captionY(grid)}
             textAnchor="middle"
             dominantBaseline="central"
             fontFamily="Fraunces, Georgia, serif"
             fontStyle="italic"
             fontSize={Math.round(STRIP.photoWidth * 0.07)}
-            fill="#58453E"
+            fill={stock.caption}
           >
             {config.caption.trim()}
           </text>
@@ -98,7 +122,7 @@ export function StripPreview({ config, onStickerPointerDown, selectedStickerId }
           itself never catches the pointer (later shots would wall off earlier
           stickers); only the sticker imgs do. */}
       {config.shots.map((shot, i) => {
-        const r = photoRect(i, aspect)
+        const r = photoRect(i, grid)
         return (
           <div key={`stickers-${shot.id}`} className="pointer-events-none absolute inset-0">
             {shot.stickers.map((s) => {

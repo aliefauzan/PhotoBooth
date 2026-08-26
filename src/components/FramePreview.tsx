@@ -1,6 +1,6 @@
 import type { FrameStyle, PlateAspect } from '../engine/types'
 import { FrameShape, frameClip } from '../engine/frames'
-import { STRIP, photoHeight } from '../engine/geometry'
+import { cellWidth, photoHeight } from '../engine/geometry'
 
 /** A frame drawn at plate proportions with the strip's own art, so the picker
  *  shows the shape you get instead of naming it. Frame art overhangs the photo
@@ -10,14 +10,17 @@ const MARGIN = 34
 export function FramePreview({
   style,
   plateAspect,
+  columns,
   dataUrl,
 }: {
   style: FrameStyle
   plateAspect: PlateAspect
+  /** the layout's column count, so the swatch has the cell's real proportions */
+  columns: number
   dataUrl?: string | null
 }) {
-  const w = STRIP.photoWidth
-  const h = photoHeight(plateAspect)
+  const w = cellWidth(columns)
+  const h = photoHeight(plateAspect, columns)
   const clip = frameClip(style, MARGIN, MARGIN, w, h)
   const clipId = `frame-preview-${style}`
 

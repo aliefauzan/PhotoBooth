@@ -1,6 +1,8 @@
 import { useCallback, useState } from 'react'
-import type { StripConfig, Shot } from './engine/types'
+import type { StripConfig } from './engine/types'
 import { DEFAULT_PLATE_ASPECT, type PlateAspect } from './engine/geometry'
+import { DEFAULT_LAYOUT } from './engine/catalog'
+import { configFromRoll } from './engine/layout'
 import { LandingView } from './views/LandingView'
 import { BoothView } from './views/BoothView'
 import { EditorView } from './views/EditorView'
@@ -8,58 +10,42 @@ import { ResultView } from './views/ResultView'
 
 type Phase = 'landing' | 'booth' | 'editor' | 'result'
 
-function makeShots(count: number): Shot[] {
-  return Array.from({ length: count }, (_, i) => ({
-    id: `shot-${i}-${Math.random().toString(36).slice(2, 8)}`,
-    dataUrl: null,
-    frameStyle: 'stamp',
-    stickers: [],
-  }))
-}
-
 export default function App() {
   const [phase, setPhase] = useState<Phase>('landing')
-  const [config, setConfig] = useState<StripConfig>(() => ({
-    shots: makeShots(3),
-    caption: '',
-    plateAspect: DEFAULT_PLATE_ASPECT,
-  }))
+  /** every plate the booth shot this session, in the order they were taken.
+   *  The strip only ever points into this array — see engine/layout.ts. */
+  const [roll, setRoll] = useState<string[]>([])
+  const [config, setConfig] = useState<StripConfig>(() =>
+    configFromRoll(DEFAULT_LAYOUT, [], DEFAULT_PLATE_ASPECT),
+  )
 
   const startBooth = useCallback(() => {
-    setConfig({ shots: makeShots(3), caption: '', plateAspect: DEFAULT_PLATE_ASPECT })
+    setRoll([])
     setPhase('booth')
   }, [])
 
-  /** the booth reports the plate shape it shot at along with the plates */
+  /** the booth hands over its whole roll plus the plate shape it shot at; the
+   *  layout is chosen afterwards, in the editor */
   const handleCaptured = useCallback((dataUrls: string[], plateAspect: PlateAspect) => {
-    setConfig((prev) => {
-      const shots = prev.shots.map((shot, i) => ({
-        ...shot,
-        dataUrl: dataUrls[i] ?? shot.dataUrl,
-      }))
-      return { ...prev, shots, plateAspect }
-    })
+    setRoll(dataUrls)
+    setConfig(configFromRoll(DEFAULT_LAYOUT, dataUrls, plateAspect))
     setPhase('editor')
   }, [])
 
   const handleEditorDone = useCallback(() => setPhase('result'), [])
-  const handleRetake = useCallback(() => setPhase('landing'), [])
+  const handleRetake = useCallback(() => setPhase('booth'), [])
+  const handleReopenEditor = useCallback(() => setPhase('editor'), [])
 
   switch (phase) {
     case 'landing':
       return <LandingView onStart={startBooth} />
     case 'booth':
-      return (
-        <BoothView
-          shotCount={config.shots.length}
-          frameStyles={config.shots.map((s) => s.frameStyle)}
-          onCaptured={handleCaptured}
-          onCancel={() => setPhase('landing')}
-        />
-      )
+      return <BoothView onCaptured={handleCaptured} onCancel={() => setPhase('landing')} />
     case 'editor':
-      return <EditorView config={config} onChange={setConfig} onDone={handleEditorDone} />
+      return (
+        <EditorView config={config} roll={roll} onChange={setConfig} onDone={handleEditorDone} />
+      )
     case 'result':
-      return <ResultView config={config} onRetake={handleRetake} />
+      return <ResultView config={config} onRetake={handleRetake} onEdit={handleReopenEditor} />
   }
 }
