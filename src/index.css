@@ -240,30 +240,5 @@ body {
   }
 }
 
-/* The sample fan scales with the viewport. Natural strip dimensions come in
-   as custom properties from geometry.ts, so this never hardcodes a number
-   that lives there. */
-.strip-fan {
-  /* small screens: the fan has to clear the right edge, and the third strip
-     sits at 62% of the box — anything larger clips it */
-  --strip-scale: 0.155;
-  height: calc(var(--strip-h) * var(--strip-scale) + 4rem);
-}
-@media (min-width: 640px) {
-  .strip-fan {
-    --strip-scale: 0.225;
-  }
-}
-@media (min-width: 1024px) {
-  .strip-fan {
-    --strip-scale: 0.27;
-  }
-}
-.strip-fan-card {
-  width: calc(var(--strip-w) * var(--strip-scale));
-  height: calc(var(--strip-h) * var(--strip-scale));
-}
-.strip-fan-card > * {
-  transform: scale(var(--strip-scale));
-  transform-origin: top left;
-}
+/* The print leaving the slot is built in JS, not here: it steps once per plate
+   on the strip, and CSS keyframes cannot count the shots. See DevelopView. */

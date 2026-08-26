@@ -1,14 +1,15 @@
 import { useCallback, useState } from 'react'
 import type { StripConfig } from './engine/types'
 import { DEFAULT_PLATE_ASPECT, type PlateAspect } from './engine/geometry'
-import { DEFAULT_LAYOUT } from './engine/catalog'
+import { DEFAULT_FRAME_LAYOUT } from './engine/layouts'
 import { configFromRoll } from './engine/layout'
 import { LandingView } from './views/LandingView'
 import { BoothView } from './views/BoothView'
 import { EditorView } from './views/EditorView'
+import { DevelopView } from './views/DevelopView'
 import { ResultView } from './views/ResultView'
 
-type Phase = 'landing' | 'booth' | 'editor' | 'result'
+type Phase = 'landing' | 'booth' | 'editor' | 'developing' | 'result'
 
 export default function App() {
   const [phase, setPhase] = useState<Phase>('landing')
@@ -16,7 +17,7 @@ export default function App() {
    *  The strip only ever points into this array — see engine/layout.ts. */
   const [roll, setRoll] = useState<string[]>([])
   const [config, setConfig] = useState<StripConfig>(() =>
-    configFromRoll(DEFAULT_LAYOUT, [], DEFAULT_PLATE_ASPECT),
+    configFromRoll(DEFAULT_FRAME_LAYOUT, [], DEFAULT_PLATE_ASPECT),
   )
 
   const startBooth = useCallback(() => {
@@ -28,11 +29,13 @@ export default function App() {
    *  layout is chosen afterwards, in the editor */
   const handleCaptured = useCallback((dataUrls: string[], plateAspect: PlateAspect) => {
     setRoll(dataUrls)
-    setConfig(configFromRoll(DEFAULT_LAYOUT, dataUrls, plateAspect))
+    setConfig(configFromRoll(DEFAULT_FRAME_LAYOUT, dataUrls, plateAspect))
     setPhase('editor')
   }, [])
 
-  const handleEditorDone = useCallback(() => setPhase('result'), [])
+  /** the strip comes out of the camera before anyone is asked to download it */
+  const handleEditorDone = useCallback(() => setPhase('developing'), [])
+  const handleDeveloped = useCallback(() => setPhase('result'), [])
   const handleRetake = useCallback(() => setPhase('booth'), [])
   const handleReopenEditor = useCallback(() => setPhase('editor'), [])
 
@@ -45,6 +48,8 @@ export default function App() {
       return (
         <EditorView config={config} roll={roll} onChange={setConfig} onDone={handleEditorDone} />
       )
+    case 'developing':
+      return <DevelopView config={config} onDone={handleDeveloped} />
     case 'result':
       return <ResultView config={config} onRetake={handleRetake} onEdit={handleReopenEditor} />
   }

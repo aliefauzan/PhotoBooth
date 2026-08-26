@@ -22,3 +22,5 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+# MediaPipe wasm is loaded from a CDN, never vendored
+public/mediapipe-wasm

@@ -1,6 +1,6 @@
-import type { PaperTone, PlateAspect } from './geometry'
+import type { PlateAspect } from './geometry'
 
-export type { PaperTone, PlateAspect }
+export type { PlateAspect }
 
 /** Shared contracts for the Paper Booth app.
  *  Coordinates are fractions of the photo box (0..1), so previews and the
@@ -30,19 +30,13 @@ export interface Shot {
    *  The roll is shot first and lives on the session; a layout only decides how
    *  many slots there are and which roll plate each one shows. */
   sourceIndex: number | null
-  frameStyle: FrameStyle
   stickers: StickerPlacement[]
 }
 
 export interface StripConfig {
   shots: Shot[]
-  caption: string
   /** the plate shape this session was shot at */
   plateAspect: PlateAspect
-  /** plates per row; 1 is the classic ribbon, 2+ makes a contact sheet */
-  columns: number
-  /** the paper stock the layout picked; both renderers ground the strip in it */
-  paper: PaperTone
-  /** which catalog layout the strip is currently arranged in */
+  /** which frame artwork the strip is printed in — see engine/layouts.ts */
   layoutId: string
 }

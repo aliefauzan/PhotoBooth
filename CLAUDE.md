@@ -20,54 +20,131 @@ Paper Booth is a photobooth web app: Vite + React 19 + TypeScript + Tailwind v4.
 library, no backend. `App.tsx` holds a `Phase` (`landing → booth → editor → result`) and a single
 `StripConfig`, and threads both through the four views in `src/views/`.
 
-### geometry.ts is the single source of truth
+### The frame artwork owns the layout
 
-`src/engine/geometry.ts` owns every number that describes a strip. Two independent renderers consume
-it and must agree pixel for pixel:
+`src/engine/layouts.ts` is the single source of truth for what a strip looks like. Each of the five
+layouts is one PNG in `public/assets/layouts` — designed outside this repo — and the code reads the
+photo windows *out of the art* rather than storing coordinates that would drift the moment the art is
+redrawn.
 
-- `src/components/StripPreview.tsx` — the on-screen SVG
-- `src/engine/compose.ts` — `renderStrip()`, the canvas painter behind the PNG download
+The windows arrived painted rather than transparent (a design tool flattened its checkerboard into the
+export), so `prepareFrame` floods every window pixel — already-transparent, flattened checkerboard, or
+a flat colour a layout declares via `windowColor` — records their bounding boxes, and erases them from
+a working copy of the artwork. Regions that touch the sheet's edge are the art's own margin, not
+windows, and are ignored. The result is cached per layout; the pass reads every pixel of a
+1700-pixel-tall PNG, which is fine once and wasteful per render.
 
-If the downloaded PNG stops matching the screen, the divergence is in one of those two files or in
-`frames.tsx`, never in a magic number. Any new geometry constant or derived shape belongs in
-`geometry.ts` so both renderers pick it up.
+Adding a layout is one entry in `FRAME_LAYOUTS` plus the PNG. Do not hand-measure window rectangles.
 
-### Every geometry call takes the whole grid
+A window may also be *fully transparent* rather than checkerboard — both read as a window. That is
+what `tools/stamp-trio.swift` punches when it builds `stamp-trio` (three plates) out of `stamp` (one):
+the sheet is made taller by repeating a band of its own perforated border, the old checkerboard is
+painted back to paper, and three windows are cut into the result. Nothing about the stamp is redrawn.
+Four things in that script are load-bearing, and each of them was a bug first:
 
-`StripGrid` (`{ slots, columns, aspect }`) is the argument every layout function wants:
-`stripHeight(grid)`, `photoRect(i, grid)`, `captionY(grid)`, `stripSizeLabel(grid)`, plus
-`cellWidth(columns)` and `photoHeight(aspect, columns)`. `columns` is what turns a ribbon into a
-contact sheet: one column keeps the 728-unit plate the booth always had, two or three split the width
-after the gaps and centre the block. Rows follow from `slots / columns`. The strip stays 840 units
-wide in every case, so the export, the preview and the printed size label all keep agreeing.
+- **The repeated band is a whole number of tooth pitches**, found by autocorrelating each row's
+  signature. The pitch here is ~104.7px — *not* a whole number — so one tooth never repeats cleanly
+  and three (314px) do. Prefer the shortest "good enough" period and the teeth come out as square nubs.
+- **The band must clear the wax seal**, or the stamp is printed wearing a ladder of seals. The seal is
+  found by its redness; "anything that is not paper" finds the window's own antialiased border on the
+  first row and puts the seal 700px too high.
+- **The windows are punched inside the *flooded* window box, inset**, not inside the checkerboard's
+  bounding box. The perforation notches bite past the checkerboard's right edge, so a window cut to
+  the full box leaks into the sheet's transparent margin through a notch — and `detect` throws away
+  every region that reaches the edge, leaving a frame with no windows at all.
+- **The paper the checkerboard is repainted with must not itself read as a window.** The averaged
+  cream came out (237,233,228): a spread of 9, one short of `CHECKER_MAX_SPREAD`. Same symptom, same
+  cause — one region, no windows.
 
-Do not reintroduce single-value overloads of these functions. The old two-argument
-`photoRect(i, aspect)` is exactly the kind of half-read that let `EditorView` lay a sheet out as a
-ribbon for one render.
+Re-cut it with:
 
-### Plate aspect is a session-wide property
+```bash
+swiftc -O tools/stamp-trio.swift -o /tmp/stamp-trio
+/tmp/stamp-trio public/assets/layouts/stamp.png public/assets/layouts/stamp-trio.png
+```
 
-A booth session is shot at one `PlateAspect` (`4:5 | 3:4 | 4:3 | 16:9`). The booth reports it through
-`onCaptured(dataUrls, plateAspect)`, `App` stores it on `StripConfig.plateAspect`, and it rides on
-every `StripGrid`. The plate is always the full cell width; only its height moves.
+### The strip comes out of a camera before anyone downloads it
 
-The argument is required on purpose. An earlier version defaulted it, and `EditorView` and
-`ResultView` silently kept rendering at 4:5 while everything else followed the session. Do not
-reintroduce a default.
+`Phase` runs `landing → booth → editor → developing → result`. `DevelopView` is that middle beat: the
+camera artwork with the finished strip sliding out of its film slot. Two things keep it honest — the
+strip is a real `StripPreview`, not a picture of one, and the page asks nothing: it advances itself
+after the eject, and a tap only skips ahead.
 
-### The roll is shot first; the layout is chosen after
+The camera art is a studio photograph on white, so `src/engine/cutout.ts` floods the backdrop away
+from the *edges of the sheet inward* — never from the middle — which spares the camera's own cream
+body even though it is nearly as bright as the backdrop, then softens the antialiased rim so no white
+fringe survives, and finally **trims the canvas to the artwork's bounding box**. The trim is load-
+bearing: `SLOT` is a fraction of the camera, so 100px of leftover margin around the subject silently
+pushes the slot off the slot. The camera's aspect is read off the trimmed canvas for the same reason —
+the source bitmap is 3:2, the camera in it is not. Same shape of trick, and the same caching, as the
+frame windows in `layouts.ts`.
+
+Three rules make the eject read as an eject:
+
+- **The strip is clipped to the slot, not to the camera's silhouette.** Its window begins on the slot
+  line and the print is drawn *over* the camera's front lip, which is where a print that has just been
+  pushed out actually is. Park the strip behind the whole camera instead and it surfaces below the
+  body, well south of the opening it supposedly came from.
+- **Positions are pixels, not percentages, and the animation owns `transform` alone.** Centring with
+  Tailwind's `-translate-x-1/2` while the keyframes animate `transform` puts the strip half its own
+  width to the left of the camera: in Tailwind v4 that utility sets the CSS `translate` property, and
+  `translate` and `transform` compose. Centring here is arithmetic; `strip-eject` only moves y.
+- **The chrome is measured, not assumed.** The camera's width is solved from the height left over
+  after the heading and the button, and the heading wraps to two lines on a narrow window — a constant
+  guess leaves the strip hanging off the bottom of the screen.
+- **It steps, once per plate.** One eased glide reads as a card being pulled; a print being *fed*
+  moves in shoves with a beat of stillness between, because a motor advances it a frame at a time. The
+  step count is `config.shots.length + 1` — the plates, plus one to clear the strip's own footer — so
+  the animation is built with the Web Animations API rather than CSS: keyframes cannot count the shots.
+  Each step is a shove followed by *two keyframes at the same position*, which is what makes the pause;
+  a `steps()` easing would teleport instead of shove. The feed aims at `FEED_TARGET_MS` overall and
+  then clamps per step, so a one-plate stamp still takes 2.7s and a four-plate gallery 4.2s.
+
+### One painter, two callers
+
+`src/engine/paint.ts` draws a strip and nothing else does. `StripPreview` runs it on a canvas on
+screen; `renderStrip` runs it on an offscreen canvas for the PNG. The order is what makes the frames
+work:
+
+1. photos, cover-cropped into their window boxes;
+2. the frame art on top, which trims every photo to its real window shape (that is how the oval
+   lockets crop) and hides the overflow;
+3. stickers last, above the art, because they are stuck on the finished print.
+
+The canvas is always the artwork's own pixel size, so the download is the art at full resolution.
+`StripPreview` reports that size through `onReady` — callers that need to fit the strip on screen
+(the result screen, the layout cards) size themselves from it rather than assuming an aspect.
+
+### Sticker coordinates are fractions of their window
+
+`StickerPlacement` stores `x`/`y` as fractions of the photo window and `scale` as a fraction of its
+width, so a sticker keeps its place when the frame changes. Stickers are painted into the canvas, so
+the editor hit-tests them by hand — see `stickerAt` in `EditorView`, which normalises x against y
+because a fraction of a tall strip is not the same length in both axes.
+
+The selected sticker also carries two handles on the strip — a corner to size it and a stalk above it
+to tilt it — and `DragState.mode` says which of the three gestures is running. Both handles measure
+the pointer's distance and angle from the sticker's *centre*, which does not move during either
+gesture, and apply the change since the grab (`DragState.from`): read absolutely instead and the
+sticker jumps to meet the cursor on the first pixel of movement. The handle box takes its height from
+an invisible copy of the sticker art rather than from a ratio stored beside it, so it cannot disagree
+with what `paintStickers` drew — and its offsets are plain CSS, because a `-translate-x-1/2` utility
+would compose with the box's own `rotate` exactly as it did in `DevelopView`. The tilt slider spans
+the full turn the handle can reach, and `wrapAngle` keeps the number in (-180, 180].
+
+### The booth hands itself over
 
 `Phase` runs `landing → booth → editor → result`. The booth shoots a **roll** — 4 to 8 plates
 (`ROLL_MIN`/`ROLL_MAX` in `src/engine/layout.ts`, picked in the booth toolbar), all at one
-`PlateAspect` — and hands the whole thing to `App`, which keeps it in `roll` state. The strip never
+`PlateAspect` — and when the last plate lands it stops the camera and calls `onCaptured` itself, one
+beat later. There is no review step and no Done button: which plates make the strip is the editor's
+question, and asking it twice was the old flow's mistake. The strip never
 owns pixels: each `Shot` carries `sourceIndex`, an index into that roll, and `dataUrl` is just a copy
 of `roll[sourceIndex]`.
 
-`LAYOUTS` in `src/engine/catalog.ts` is then a *rearrangement*, not a session mode: a layout says how
-many slots the strip has, **how many columns they sit in**, what frame they wear and what paper they
-print on. It cannot pick the plate shape — the camera already did that. `LayoutPicker` splits the
-catalog into two shelves on `columns === 1` (Ribbons) and `columns > 1` (Sheets); a new layout is one
-entry in `LAYOUTS` and lands on the right shelf by itself. `src/engine/layout.ts` owns the two operations:
+Choosing a frame is then a *rearrangement*, not a session mode: `applyLayout` keeps every photo
+assignment and sticker that still has a slot and fills the rest from unused plates. The editor is
+three columns — the roll on the left, the strip in the middle, the frame and stickers on the right. `src/engine/layout.ts` owns the two operations:
 
 - `applyLayout(config, layout, roll)` — keeps every plate assignment, sticker and slot id that still
   has a slot, then fills new slots from unused roll plates in order. Switching layouts is lossless
@@ -84,21 +161,6 @@ Adding a layout is one entry in `LAYOUTS`; the picker renders it with the real `
 cards use those; the strip preview and `renderStrip()` use the originals. Painting full-size plates
 into every card costs hundreds of megabytes of decoded bitmap — if you add another small rendering of
 the roll, feed it `thumbs`, not `roll`.
-
-### Two previews on one page means id collisions
-
-`StripPreview` and `FrameShape` mint SVG `clipPath`/`mask` ids from slot ids and seeds, and those
-repeat across previews (slot ids deliberately survive a layout swap). Duplicate ids all resolve to
-whichever element rendered first — that is how a medallion card once cropped itself square. Both
-components prefix their ids with `useId()`; keep any new `<defs>` id namespaced the same way.
-
-### Paper stock is part of the strip, not the page behind it
-
-`PaperTone` / `PAPERS` in `geometry.ts` hold the ground, speckle and caption ink for each stock.
-`StripPreview` paints `PAPERS[config.paper].bg` as a full-strip `<rect>` and `compose.ts` fills the
-same colour before its speckle, so a dark strip on screen downloads dark. An empty slot gets the same
-`EMPTY_SLOT_ALPHA` wash in both renderers. Never let a parent `div`'s background stand in for the
-strip's ground — the PNG has no parent.
 
 ### The counter wall is localStorage, and only localStorage
 
@@ -133,41 +195,12 @@ build has no locker, so the POST falls through to the SPA and returns HTML — t
 turns that into `HandoffUnavailable` and the panel says so instead of drawing a dead QR. If this app
 ever gets a real backend, `stash()` is the one function to repoint.
 
-### Adding a frame style touches five places
-
-`frameClip()` in `src/engine/frames.tsx` returns a discriminated union with three shapes —
-`{kind:'rect'}`, `{kind:'circle'}`, `{kind:'path', d}` — and the crop is implemented twice, once in
-SVG and once on canvas. A new frame style needs:
-
-1. `FrameStyle` in `src/engine/types.ts`, and an entry in `FRAMES` in `src/engine/catalog.ts`
-2. A `FrameShape` case and a `frameClip` branch in `src/engine/frames.tsx`
-3. A `drawFrameBacking` case **and** a `clipPhoto` branch in `src/engine/compose.ts` (canvas
-   re-implements the clip; it does not call `frameClip`)
-4. The SVG clip consumers, if the new frame needs a `kind` they do not already handle:
-   `StripPreview.tsx`, `BoothView.tsx`, `FramePreview.tsx`
-
-Shapes shared between SVG and canvas (`archPath`, `tornEdge`, `perforationPoints`) live in
-`geometry.ts`; canvas turns path strings into `new Path2D(d)`.
-
 ### tsconfig is not strict — the compiler will not catch union drift
 
 `tsconfig.app.json` has no `"strict"`. Adding a variant to `frameClip`'s return type and then reading
 `clip.x` on a branch that can now be the path variant compiles cleanly and fails at runtime. `noUnusedLocals`,
 `noUnusedParameters` and arity errors are still caught; property-level narrowing is not. Grep the
 consumers by hand when you change a union. (`AGENT-BRIEF.md` claims strict mode; it is wrong.)
-
-### Sticker coordinates are fractions, not pixels
-
-`StickerPlacement` stores `x`/`y` as fractions of the photo box and `scale` as a fraction of photo
-width, so placements survive a plate-aspect change and the preview and the export can never disagree
-about pixel sizes.
-
-### StripPreview renders at natural size
-
-`<StripPreview>` always draws at 840 × `stripHeight(grid)`. Parents scale it with CSS
-`transform: scale(s)` inside a wrapper sized `840*s × stripHeight*s`. Pointer coordinates coming off
-stickers are already in natural units, but drag deltas must be divided by the scale the parent applied
-— see the hit-testing and drag handlers in `EditorView.tsx`.
 
 ### Effects are one painter, not a CSS filter on a video
 
@@ -192,11 +225,73 @@ Adding an effect is one entry in `EFFECTS` (plus a `Warp` case if it is geometri
 for transparent pixels at capture size before shipping it — that is the failure mode every one of
 these bugs took.
 
-### The booth lens is a real strip cell
+### Props are cut-out photographs, and they follow every face
 
-`BoothView` does not draw its own camera chrome. It renders one strip cell using `photoRect`,
-`FrameShape` and `frameClip` — the same three calls `StripPreview` makes — with the live `<video>`
-clipped into the plate. Its grid is always `{ slots: 1, columns: 1, aspect }`: the booth shoots one
+`src/engine/props.ts` holds the live props. Each one is a single RGBA PNG in `public/assets/props` —
+`gebogan` (the offering tower), `gelungan` (the gilt dancer's crown), `pith-helmet`, `melati` (a
+frangipani) and `udeng` (the batik headcloth). Everything but the flower hangs off the forehead; the
+flower hangs off an ear. `paintProps` runs right after `drawEffect` in the lens loop and in the shutter's
+painter, so the crown lands where it looked like it landed and is baked into the captured PNG.
+
+The drawer is a rack of the props themselves, not live thumbnails: six cameras running at once is a
+lot of work to answer a question the walker has not asked yet, and a thumbnail of your own face
+wearing a stamp-sized hat says less about the hat than a picture of the hat does. Pick one there; the
+lens behind the drawer is the preview, and it is already running. Nothing sizes a prop by hand either
+— every prop is measured in head widths, so it fits whoever is in front of the lens; the size slider
+appears only when the tracker cannot find a face at all.
+
+**The art arrives already cut out.** A photographed prop comes with a background, and a background is
+exactly what a prop must not have, so `tools/cutout-prop.swift` does it once, outside the app: Vision
+lifts the subject, the sheet is trimmed to the artwork's own bounding box, and the result is written
+as RGBA. Trimming is not cosmetic — every attachment number is a fraction of the art's box, so a
+margin left around the subject would silently shift the prop. Re-cut with:
+
+```bash
+swiftc -O tools/cutout-prop.swift -o /tmp/cutout && /tmp/cutout in.png public/assets/props/name.png 800
+```
+
+800px is the long edge on purpose: a plate is captured 819 wide, and the widest prop covers about half
+of it, so more pixels are only more megabytes. The aspect is read out of the loaded image rather than
+stored beside it, so re-cutting a prop can never leave the two disagreeing — and nothing is painted
+until the image decodes, because half a hat is worse than no hat for the frame it takes.
+
+`src/engine/face.ts` wraps MediaPipe's face landmarker. It reads a *crowd*: `numFaces` is `MAX_FACES`
+(5) and `read` returns an array, so a pair leaning into the lens both get crowned — a booth is rarely
+one person, and a prop on only the first head found is worse than no prop at all. Between frames each
+fresh face is matched to the nearest previous one before smoothing, because the detector's ordering is
+not stable and easing "face 0" towards whoever is first this frame drags one person's prop across the
+plate towards another's head.
+
+It is loaded lazily — the first time the props drawer opens or a prop is worn, never on the way into
+the booth — because the model is 3.7 MB (`public/models/face_landmarker.task`, committed so a clone
+works offline; the wasm runtime comes from a CDN, since vendoring it costs 35 MB). Readings are
+mirrored to match the lens, measured in frame fractions so one reading serves the 560-pixel lens and
+the 1092-pixel plate, and smoothed, because raw landmarks jitter and the shutter would freeze one bad
+frame.
+
+Each prop declares a `FaceAttachment`: which feature it hangs off (`forehead` / `eyes` / `nose` /
+`chin` / `ear`), how wide it is in head widths, which fraction down its own art lands on that point,
+and nudges along the head's own axes (`offsetY` down, `offsetX` outward — how the frangipani clears
+the ear it is tucked behind). The prop then turns with the head's roll. **The `forehead` landmark sits
+at the hairline, not at the crown** — the skull keeps going about 0.4 head widths above it — so a
+thing that rests *on top* of the head takes a negative `offsetY`: that is why the gebogan's is −0.42
+while every hat's is near zero. When no face is found — no
+model, no light, nobody there — `manualDraw` puts it at its `home` spot on the plate and the walker
+drags it, so props still work without the tracker.
+
+Two things to know before touching this. **The mesh labels sides from the subject's point of view and
+the lens mirrors the picture**, so `face.ts` sorts the two eyes (and the two ears) by screen x instead
+of trusting the labels; reading the tilt from the wrong pair yields roll ≈ π, which turns every prop
+upside down and sends its offsets the wrong way. And **anchor numbers are calibrated against the
+photograph, not anatomy** — the gebogan's tray sits at 0.99 down its own art because the tray is what
+stands on the head, and `widthOfFace` is above 2 for the crown and the headcloth because only the
+middle of those pictures actually wraps a head. Re-tune the attachment whenever you re-cut a prop.
+
+### The booth lens is its own thing
+
+`BoothView` renders one plate using `plateRect`, `FrameShape` and `frameClip` from `frames.tsx`, with
+the live `<video>` clipped into it. Those frame styles are *the lens's own chrome* now — the printed
+strip wears the artwork from `layouts.ts` instead, and the editor has no frame picker. Its grid is always `{ slots: 1, columns: 1, aspect }`: the booth shoots one
 full-width plate whatever grid the strip is arranged in later, and the lens wears a neutral `stamp`
 frame because no layout exists yet. The camera is requested at exactly the plate ratio, so the lens is a true
 preview of what lands in the editor. Keep it that way when changing the booth.

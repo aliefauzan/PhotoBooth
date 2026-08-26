@@ -1,5 +1,5 @@
 import type { Shot, StripConfig } from './types'
-import type { StripLayout } from './catalog'
+import type { FrameLayout } from './layouts'
 import type { PlateAspect } from './geometry'
 
 /** Arranging the roll.
@@ -23,7 +23,7 @@ export const ROLL_CHOICES: number[] = Array.from(
 )
 
 /** Can this layout be filled from a roll of `rollSize` plates? */
-export function layoutFits(layout: StripLayout, rollSize: number): boolean {
+export function layoutFits(layout: FrameLayout, rollSize: number): boolean {
   return layout.slots <= rollSize
 }
 
@@ -33,7 +33,7 @@ export function layoutFits(layout: StripLayout, rollSize: number): boolean {
  *  placed — so picking a bigger layout adds plates instead of reshuffling. */
 export function applyLayout(
   config: StripConfig,
-  layout: StripLayout,
+  layout: FrameLayout,
   roll: string[],
 ): StripConfig {
   const used = new Set<number>()
@@ -46,7 +46,6 @@ export function applyLayout(
       id: prev?.id ?? newSlotId(i),
       sourceIndex: source,
       dataUrl: source === null ? null : roll[source],
-      frameStyle: layout.frameStyle,
       stickers: prev?.stickers ?? [],
     }
   })
@@ -61,7 +60,7 @@ export function applyLayout(
     used.add(cursor)
   }
 
-  return { ...config, shots, columns: layout.columns, paper: layout.paper, layoutId: layout.id }
+  return { ...config, shots, layoutId: layout.id }
 }
 
 /** Put roll plate `rollIndex` in slot `slotIndex`. If another slot already
@@ -96,17 +95,10 @@ export function setSlotPhoto(
 /** The strip a freshly shot roll lands on: the default layout, filled from the
  *  top of the roll, at the plate shape the booth actually shot. */
 export function configFromRoll(
-  layout: StripLayout,
+  layout: FrameLayout,
   roll: string[],
   plateAspect: PlateAspect,
 ): StripConfig {
-  const base: StripConfig = {
-    shots: [],
-    caption: '',
-    plateAspect,
-    columns: layout.columns,
-    paper: layout.paper,
-    layoutId: layout.id,
-  }
+  const base: StripConfig = { shots: [], plateAspect, layoutId: layout.id }
   return applyLayout(base, layout, roll)
 }

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { StripConfig } from '../engine/types'
-import { PALETTE, STRIP, stripHeight } from '../engine/geometry'
+import { PALETTE } from '../engine/geometry'
 import { renderStrip } from '../engine/compose'
 import { HandoffUnavailable, publishStrip, type Handoff } from '../engine/handoff'
 import { rememberStrip } from '../engine/history'
 import { shrinkCanvas } from '../engine/thumbs'
-import { LAYOUTS } from '../engine/catalog'
+import { frameLayoutById } from '../engine/layouts'
 import { StripPreview } from '../components/StripPreview'
 import { Display, Eyebrow, PaperPanel, PillButton } from '../components/ui'
 
@@ -56,14 +56,10 @@ function buildConfetti(count: number, seed: number): ConfettiBitSpec[] {
   }))
 }
 
-/** Fit the whole strip on screen: a six-plate strip is more than twice the
- *  height of a two-plate one, so width alone is not enough of a budget. */
-function fitScale(config: StripConfig): number {
-  const natural = stripHeight({
-    slots: Math.max(1, config.shots.length),
-    columns: config.columns,
-    aspect: config.plateAspect,
-  })
+/** Fit the whole strip on screen. Frames differ wildly in shape — a stamp is
+ *  nearly square, a ticket is five times as tall as it is wide — so the budget
+ *  has to account for both axes. */
+function fitScale(natural: { width: number; height: number }): number {
   // On lg the strip has a column of its own beside the pickup card; below that
   // it has the page. Either way it has to fit the viewport without scrolling —
   // a six-plate strip is more than twice the height of a two-plate one.
@@ -72,7 +68,7 @@ function fitScale(config: StripConfig): number {
   // Stacked, the strip shares the screen with the pickup card, so it takes a
   // little under half the viewport rather than all the room it can get.
   const heightBudget = wide ? window.innerHeight - 250 : window.innerHeight * 0.42
-  return Math.max(0.14, Math.min(0.5, Math.min(widthBudget / STRIP.width, heightBudget / natural)))
+  return Math.min(widthBudget / natural.width, heightBudget / natural.height)
 }
 
 export function ResultView({
@@ -95,21 +91,19 @@ export function ResultView({
   const handoffStarted = useRef(false)
   // retrying the QR must not pin the same strip to the wall twice
   const remembered = useRef(false)
-  // half size on desktop, squeezed onto whatever width a phone offers
-  const [scale, setScale] = useState(() => fitScale(config))
+  /** the frame art's own pixel size, reported by the preview once it loads */
+  const [natural, setNatural] = useState<{ width: number; height: number } | null>(null)
+  const [scale, setScale] = useState(1)
 
   const confetti = useMemo(() => buildConfetti(14, 1971), [])
-  const naturalHeight = stripHeight({
-    slots: Math.max(1, config.shots.length),
-    columns: config.columns,
-    aspect: config.plateAspect,
-  })
 
   useEffect(() => {
-    const fit = () => setScale(fitScale(config))
+    if (!natural) return
+    const fit = () => setScale(fitScale(natural))
+    fit()
     window.addEventListener('resize', fit)
     return () => window.removeEventListener('resize', fit)
-  }, [config])
+  }, [natural])
 
   // Live regions do not announce content present at first paint — the region
   // must exist empty, then change. So this is deliberately set-after-mount,
@@ -143,8 +137,8 @@ export function ResultView({
         rememberStrip({
           id: `strip-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
           thumb: shrinkCanvas(canvas, 200),
-          caption: config.caption.trim(),
-          layoutLabel: LAYOUTS.find((l) => l.id === config.layoutId)?.label ?? 'Custom',
+          caption: '',
+          layoutLabel: frameLayoutById(config.layoutId).label,
           plates: config.shots.length,
           takenAt: Date.now(),
         })
@@ -256,19 +250,15 @@ export function ResultView({
           Below lg they stack, strip first — it is what the walker came for. */}
       <div className="grid w-full items-center justify-items-center gap-10 lg:w-auto lg:grid-cols-[auto_minmax(0,340px)] lg:justify-center lg:gap-14">
       <figure className="relative m-0">
-        {/* StripPreview is natural-size; this wrapper carries the scaled box */}
+        {/* StripPreview sizes itself to the box; the box carries the fit */}
         <div className="relative -rotate-2">
-          <div style={{ width: STRIP.width * scale, height: naturalHeight * scale }}>
-            <div
-              style={{
-                width: STRIP.width,
-                height: naturalHeight,
-                transform: `scale(${scale})`,
-                transformOrigin: 'top left',
-              }}
-            >
-              <StripPreview config={config} />
-            </div>
+          <div
+            style={{
+              width: natural ? natural.width * scale : 240,
+              height: natural ? natural.height * scale : 520,
+            }}
+          >
+            <StripPreview config={config} onReady={setNatural} />
           </div>
 
           {/* tape at both top corners — parchment, askew, holding it to the wall */}
@@ -281,8 +271,7 @@ export function ResultView({
             className="absolute -top-3 right-7 h-7 w-16 rotate-[38deg] border border-umber/25 bg-parchment/80"
           />
 
-          {/* the seal lands last and hardest */}
-          {/* the seal lands off the strip's corner, clear of the caption */}
+          {/* the seal lands off the strip's corner, clear of the art */}
           <img
             src="/assets/seals/wax-seal.png"
             alt=""
